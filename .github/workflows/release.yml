@@ -62,8 +62,8 @@ jobs:
       - name: 發佈新 release
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -n1)
-          cp "$APK" "spider-hero-$TAG.apk"
-          gh release create "$TAG" "spider-hero-$TAG.apk" \
+          cp "$APK" "silk-adventure-$TAG.apk"
+          gh release create "$TAG" "silk-adventure-$TAG.apk" \
             --title "$TAG" --target "$GITHUB_SHA" --generate-notes --latest
 
       - name: 只保留最新 release（刪掉舊的與舊 tag）
