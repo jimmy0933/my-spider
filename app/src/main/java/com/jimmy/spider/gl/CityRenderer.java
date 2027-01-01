@@ -8,13 +8,15 @@ import com.jimmy.spider.game.CityWorld;
 import com.jimmy.spider.game.SoundEngine;
 
 import java.util.ArrayList;
+import java.util.Random;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 /**
  * 原生 OpenGL ES 3.0 寫實 3D 渲染器：
- * 2048px 軟陰影貼圖、PBR 玻璃帷幕天空反射、大氣雲層星空、64 輛多部件車輛、96 位動態行走路人與經典蜘蛛人。
+ * 2048px 軟陰影貼圖、PBR 玻璃帷幕天空反射、高度 AO、環繞波光河面、遠景 360° 天際線、
+ * 跨河吊橋、中央噴泉廣場、商場一樓門面、LED 發光看板、直升機、64 輛多部件車輛與 96 位行走路人。
  */
 public final class CityRenderer implements GLSurfaceView.Renderer {
     public interface FrameCallback {
@@ -33,20 +35,27 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
     private final SpiderManRig heroRig = new SpiderManRig();
 
     // 共用 3D 幾何模型
-    private Mesh skyMesh, groundMesh, outerGroundMesh;
+    private Mesh skyMesh, groundMesh, waterPlaneMesh;
     private Mesh unitBox, unitCyl, unitSphere, unitCone, ringMesh, webCylMesh, helipadMesh;
-    // 車輛與行人共用部件
-    private Mesh carBodyMesh, carCabinMesh, carWheelMesh, carLightMesh;
+    private Mesh carBodyMesh, carCabinMesh, carLightMesh;
     private Mesh pedHeadMesh, pedTorsoMesh, pedLimbMesh;
     private Mesh treeTrunkMesh, treeLeafMesh;
 
-    // 建築物快取網格（每棟大樓依真實尺寸生成不變形 UV 方塊）
     private static final class BuildingRender {
         CityWorld.Building b;
         Mesh mainMesh;
+        Mesh podiumMesh;
         Mesh setbackMesh;
     }
     private final ArrayList<BuildingRender> bldRenders = new ArrayList<>();
+
+    // 遠景天際線建築（隔岸 360° 環繞摩天剪影）
+    private static final class HorizonTower {
+        float x, z, w, d, h;
+        int style;
+    }
+    private final ArrayList<HorizonTower> horizonTowers = new ArrayList<>();
+
     private volatile boolean needRebuildCity = true;
     private volatile boolean needResetCam = true;
 
@@ -74,23 +83,24 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
     // Uniform 位置快取
     private int uMVP, uModel, uLightVP, uAlbedoMap, uEmissiveMap, uShadowMap;
     private int uBaseColor, uEmissiveColor, uRoughness, uMetalness, uEmissiveInt, uUseTex, uUseEmiMap, uReceiveShadow;
+    private int uWaterMode, uTime;
     private int uCamPos, uSunDir, uSunColor, uHemiSky, uHemiGnd, uRimColor, uFogColor, uFogNear, uFogFar, uExposure, uSkyZenith, uSkyHorizon;
     private int uShadowMVP;
     private int uSkyVP, uSkyZen, uSkyMid, uSkyHor, uSkySunDir, uSkySunCol, uSkyStar, uSkyTime, uSkyExp;
 
     // 三種寫實時段光影參數（晨光 / 夕陽 / 霓虹夜城）
-    private static final float[][] SKY_Z = {{0.12f, 0.36f, 0.68f}, {0.10f, 0.16f, 0.34f}, {0.015f, 0.03f, 0.08f}};
-    private static final float[][] SKY_M = {{0.38f, 0.64f, 0.88f}, {0.72f, 0.30f, 0.24f}, {0.045f, 0.09f, 0.20f}};
-    private static final float[][] SKY_H = {{0.82f, 0.90f, 0.97f}, {1.00f, 0.65f, 0.34f}, {0.10f, 0.16f, 0.32f}};
-    private static final float[][] FOG_C = {{0.74f, 0.84f, 0.92f}, {0.86f, 0.49f, 0.32f}, {0.06f, 0.10f, 0.20f}};
-    private static final float[][] SUN_D = {{110f, 165f, 85f}, {-160f, 46f, -95f}, {90f, 130f, -80f}};
-    private static final float[][] SUN_C = {{2.75f, 2.65f, 2.45f}, {3.35f, 1.92f, 0.95f}, {0.85f, 1.05f, 1.45f}};
+    private static final float[][] SKY_Z = {{0.11f, 0.35f, 0.68f}, {0.10f, 0.16f, 0.34f}, {0.015f, 0.03f, 0.08f}};
+    private static final float[][] SKY_M = {{0.38f, 0.64f, 0.88f}, {0.74f, 0.30f, 0.24f}, {0.045f, 0.09f, 0.20f}};
+    private static final float[][] SKY_H = {{0.82f, 0.90f, 0.97f}, {1.00f, 0.64f, 0.33f}, {0.10f, 0.16f, 0.32f}};
+    private static final float[][] FOG_C = {{0.74f, 0.84f, 0.93f}, {0.86f, 0.49f, 0.32f}, {0.06f, 0.10f, 0.20f}};
+    private static final float[][] SUN_D = {{110f, 165f, 85f}, {-160f, 44f, -95f}, {90f, 130f, -80f}};
+    private static final float[][] SUN_C = {{2.75f, 2.65f, 2.45f}, {3.35f, 1.90f, 0.94f}, {0.85f, 1.05f, 1.48f}};
     private static final float[][] HEMI_S = {{0.72f, 0.88f, 1.05f}, {0.95f, 0.58f, 0.42f}, {0.22f, 0.32f, 0.58f}};
     private static final float[][] HEMI_G = {{0.26f, 0.30f, 0.36f}, {0.22f, 0.16f, 0.24f}, {0.09f, 0.11f, 0.18f}};
     private static final float[][] RIM_C = {{0.62f, 0.82f, 1.0f}, {1.0f, 0.72f, 0.44f}, {0.25f, 0.72f, 1.0f}};
-    private static final float[] EMI_INT = {0.06f, 0.62f, 1.45f};
-    private static final float[] FOG_NEAR = {130f, 95f, 80f};
-    private static final float[] FOG_FAR = {520f, 460f, 420f};
+    private static final float[] EMI_INT = {0.07f, 0.64f, 1.50f};
+    private static final float[] FOG_NEAR = {150f, 110f, 95f};
+    private static final float[] FOG_FAR = {680f, 620f, 580f};
     private static final float[] EXPOS = {1.06f, 1.08f, 1.22f};
     private static final float[] STARS = {0f, 0.22f, 1.0f};
 
@@ -100,6 +110,24 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
     public CityRenderer(CityWorld world, SoundEngine sound) {
         this.world = world;
         this.sound = sound;
+        buildHorizonSkyline();
+    }
+
+    private void buildHorizonSkyline() {
+        horizonTowers.clear();
+        Random r = new Random(90210);
+        for (int i = 0; i < 72; i++) {
+            double ang = (i / 72.0) * Math.PI * 2.0 + (r.nextDouble() - 0.5) * 0.04;
+            float dist = 500f + r.nextFloat() * 140f;
+            HorizonTower ht = new HorizonTower();
+            ht.x = (float) Math.cos(ang) * dist;
+            ht.z = (float) Math.sin(ang) * dist;
+            ht.w = 24f + r.nextFloat() * 26f;
+            ht.d = 24f + r.nextFloat() * 26f;
+            ht.h = 42f + r.nextFloat() * 105f;
+            ht.style = r.nextInt(6);
+            horizonTowers.add(ht);
+        }
     }
 
     public void requestRebuildCity() {
@@ -141,6 +169,8 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
         uUseTex = pbrProg.loc("uUseTex");
         uUseEmiMap = pbrProg.loc("uUseEmiMap");
         uReceiveShadow = pbrProg.loc("uReceiveShadow");
+        uWaterMode = pbrProg.loc("uWaterMode");
+        uTime = pbrProg.loc("uTime");
         uCamPos = pbrProg.loc("uCamPos");
         uSunDir = pbrProg.loc("uSunDir");
         uSunColor = pbrProg.loc("uSunColor");
@@ -171,7 +201,7 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
         skyMesh = Mesh.sphere(1f, 28, 18);
         float gSize = (CityWorld.GRID_HALF * 2 + 2) * CityWorld.BLOCK;
         groundMesh = Mesh.plane(gSize, gSize, CityWorld.GRID_HALF * 2 + 2, CityWorld.GRID_HALF * 2 + 2);
-        outerGroundMesh = Mesh.plane(2400f, 2400f, 1f, 1f);
+        waterPlaneMesh = Mesh.plane(2800f, 2800f, 1f, 1f);
 
         unitBox = Mesh.box(1f, 1f, 1f);
         unitCyl = Mesh.cylinder(1f, 1f, 1f, 12);
@@ -181,20 +211,16 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
         webCylMesh = Mesh.cylinder(0.052f, 0.036f, 1f, 8);
         helipadMesh = Mesh.plane(1f, 1f, 1f, 1f);
 
-        // 車輛多部件幾何
         carBodyMesh = Mesh.box(2.05f, 0.72f, 4.45f);
         carCabinMesh = Mesh.box(1.75f, 0.58f, 2.25f);
-        carWheelMesh = Mesh.cylinder(0.36f, 0.36f, 0.26f, 10);
         carLightMesh = Mesh.box(0.42f, 0.20f, 0.14f);
 
-        // 行人多部件幾何
         pedHeadMesh = Mesh.sphere(0.125f, 10, 8);
         pedTorsoMesh = Mesh.box(0.38f, 0.56f, 0.22f);
         pedLimbMesh = Mesh.capsule(0.068f, 0.48f, 8);
 
-        // 街樹幾何
         treeTrunkMesh = Mesh.cylinder(0.18f, 0.28f, 3.0f, 8);
-        treeLeafMesh = Mesh.sphere(1.65f, 12, 8);
+        treeLeafMesh = Mesh.sphere(1.45f, 12, 8);
     }
 
     private void createShadowFbo() {
@@ -223,6 +249,7 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
     private void rebuildCityMeshes() {
         for (BuildingRender br : bldRenders) {
             if (br.mainMesh != null) br.mainMesh.destroy();
+            if (br.podiumMesh != null) br.podiumMesh.destroy();
             if (br.setbackMesh != null) br.setbackMesh.destroy();
         }
         bldRenders.clear();
@@ -230,8 +257,9 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
             for (CityWorld.Building b : world.buildings) {
                 BuildingRender br = new BuildingRender();
                 br.b = b;
-                br.mainMesh = Mesh.box(b.w, b.h, b.d, 16f, 24f);
-                if (b.hasSetback) br.setbackMesh = Mesh.box(b.sbW, b.sbH, b.sbD, 16f, 24f);
+                br.mainMesh = Mesh.box(b.w, b.h, b.d, 18f, 28f);
+                br.podiumMesh = Mesh.box(b.w + 0.6f, 6.2f, b.d + 0.6f, 14f, 6.2f);
+                if (b.hasSetback) br.setbackMesh = Mesh.box(b.sbW, b.sbH, b.sbD, 18f, 28f);
                 bldRenders.add(br);
             }
         }
@@ -270,7 +298,6 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
             renderShadowPass();
             renderMainPass();
 
-            // 回傳即時 HUD 數據與 3D 鎖定準星螢幕座標
             if (frameCallback != null) {
                 float[] zScr = null;
                 if (world.hasZipTarget && world.mode == CityWorld.MODE_PLAY) {
@@ -327,7 +354,7 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
             camY += ((float) Math.random() - 0.5f) * world.shake * 0.38f;
         }
 
-        Matrix.perspectiveM(projM, 0, curFov, (float) viewW / viewH, 0.3f, 920f);
+        Matrix.perspectiveM(projM, 0, curFov, (float) viewW / viewH, 0.3f, 1100f);
         Matrix.setLookAtM(viewM, 0, camX, camY, camZ, lookX, lookY, lookZ, 0f, 1f, 0f);
         Matrix.multiplyMM(vpM, 0, projM, 0, viewM, 0);
         Matrix.invertM(invVpM, 0, vpM, 0);
@@ -362,7 +389,6 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
                 drawShadow(br.setbackMesh, modelM);
             }
         }
-        // 蜘蛛人本身也投射即時精細陰影
         heroRig.render(world, tex, (mesh, mat, t, r, g, b, rg, mt, er, eg, eb, ei) -> drawShadow(mesh, mat));
 
         GLES30.glCullFace(GLES30.GL_BACK);
@@ -382,7 +408,6 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
         GLES30.glClearColor(FOG_C[lv][0], FOG_C[lv][1], FOG_C[lv][2], 1f);
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT);
 
-        // 1. 綁定主 PBR Shader 與全域光影參數
         pbrProg.use();
         GLES30.glUniformMatrix4fv(uLightVP, 1, false, lightVpM, 0);
         GLES30.glUniform3f(uCamPos, camX, camY, camZ);
@@ -399,6 +424,8 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
         GLES30.glUniform1f(uExposure, EXPOS[lv]);
         GLES30.glUniform3fv(uSkyZenith, 1, SKY_Z[lv], 0);
         GLES30.glUniform3fv(uSkyHorizon, 1, SKY_H[lv], 0);
+        GLES30.glUniform1f(uWaterMode, 0f);
+        GLES30.glUniform1f(uTime, world.time);
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowDepthTex);
@@ -406,29 +433,44 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
         GLES30.glUniform1i(uAlbedoMap, 0);
         GLES30.glUniform1i(uEmissiveMap, 1);
 
-        // 2. 地面柏油路與遠景底座
+        // 1. 島嶼地面柏油路 + 海岸混凝土堤防 + 環繞哈德遜河動態波光水面
         Matrix.setIdentityM(modelM, 0);
-        drawPbr(groundMesh, modelM, tex.roadTex, 0, 1, 1, 1, 0.80f, 0.08f, 0, 0, 0, 0, true);
-        Matrix.setIdentityM(modelM, 0);
-        Matrix.translateM(modelM, 0, 0, -0.18f, 0);
-        drawPbr(outerGroundMesh, modelM, 0, 0, 0.08f, 0.10f, 0.14f, 0.95f, 0.02f, 0, 0, 0, 0, false);
+        drawPbr(groundMesh, modelM, tex.roadTex, 0, 1, 1, 1, 0.72f, 0.12f, 0, 0, 0, 0, true);
 
-        // 3. 摩天大樓群 + 屋頂設施（女兒牆、水塔、空調、停機坪、霓虹看板、航空警示燈）
+        float gSize = (CityWorld.GRID_HALF * 2 + 2) * CityWorld.BLOCK;
+        drawBox(0, -1.6f, 0, gSize + 6f, 3.0f, gSize + 6f, 0.34f, 0.37f, 0.42f, 0.85f, 0.08f);
+
+        // 環繞曼哈頓島的寫實波光河面
+        GLES30.glUniform1f(uWaterMode, 1f);
+        Matrix.setIdentityM(modelM, 0);
+        Matrix.translateM(modelM, 0, 0, -2.6f, 0);
+        float wr = lv == 2 ? 0.04f : (lv == 1 ? 0.14f : 0.08f);
+        float wg = lv == 2 ? 0.08f : (lv == 1 ? 0.16f : 0.24f);
+        float wb = lv == 2 ? 0.18f : (lv == 1 ? 0.24f : 0.38f);
+        drawPbr(waterPlaneMesh, modelM, 0, 0, wr, wg, wb, 0.08f, 0.88f, 0, 0, 0, 0, false);
+        GLES30.glUniform1f(uWaterMode, 0f);
+
+        // 2. 遠景背景美化：隔岸 360° 摩天樓天際線 + 跨河布魯克林風格大吊橋
         float emiInt = EMI_INT[lv];
+        renderHorizonAndBridge(lv, emiInt);
+
+        // 3. 中央都會公園廣場（花崗岩噴水池、草坪與長椅）
+        renderCentralPlaza(lv);
+
+        // 4. 市中心摩天大樓群（一樓商場門面、立體樓層線腳、屋頂發光冠飾、高解析看板、水塔、停機坪）
         boolean blink = Math.sin(world.time * 4.5f) > 0.0;
-        float[][] neonCols = {{0.22f, 0.74f, 0.97f}, {0.95f, 0.25f, 0.37f}, {0.96f, 0.62f, 0.05f}, {0.13f, 0.83f, 0.93f}};
+        float[][] crownCols = {{0.22f, 0.78f, 1.0f}, {1.0f, 0.72f, 0.28f}, {0.95f, 0.32f, 0.45f}};
 
         for (BuildingRender br : bldRenders) {
             CityWorld.Building b = br.b;
-            float rough = b.style <= 2 ? 0.22f : 0.78f;
-            float metal = b.style <= 2 ? 0.72f : 0.08f;
+            float rough = b.style <= 2 ? 0.18f : 0.76f;
+            float metal = b.style <= 2 ? 0.76f : 0.08f;
 
             Matrix.setIdentityM(modelM, 0);
             Matrix.translateM(modelM, 0, b.x, b.h * 0.5f, b.z);
             drawPbr(br.mainMesh, modelM, tex.bldAlbedo[b.style], tex.bldEmissive[b.style],
                 1, 1, 1, rough, metal, 0, 0, 0, emiInt, true);
 
-            // 退縮上層
             float topY = b.h, topW = b.w, topD = b.d;
             if (b.hasSetback) {
                 Matrix.setIdentityM(modelM, 0);
@@ -438,22 +480,41 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
                 topY = b.topH; topW = b.sbW; topD = b.sbD;
             }
 
-            // 屋頂細部（僅針對鏡頭附近 240m 內的大樓繪製細節以維持 60fps）
-            if (Math.abs(b.x - camX) < 240f && Math.abs(b.z - camZ) < 240f) {
-                // 屋頂板與女兒牆框
-                drawBox(b.x, b.h + 0.06f, b.z, b.w - 0.4f, 0.12f, b.d - 0.4f, 0.24f, 0.26f, 0.30f, 0.9f, 0.08f);
-                drawBox(b.x, b.h + 0.6f, b.z + b.d * 0.5f - 0.35f, b.w + 0.2f, 1.2f, 0.7f, 0.34f, 0.38f, 0.43f, 0.8f, 0.12f);
-                drawBox(b.x, b.h + 0.6f, b.z - b.d * 0.5f + 0.35f, b.w + 0.2f, 1.2f, 0.7f, 0.34f, 0.38f, 0.43f, 0.8f, 0.12f);
+            boolean near = Math.abs(b.x - camX) < 250f && Math.abs(b.z - camZ) < 250f;
+            if (near) {
+                // 一樓商場落地玻璃大廳（近距離街道質感大幅提升）
+                Matrix.setIdentityM(modelM, 0);
+                Matrix.translateM(modelM, 0, b.x, 3.1f, b.z);
+                drawPbr(br.podiumMesh, modelM, tex.storefrontTex, tex.storefrontEmi,
+                    1, 1, 1, 0.35f, 0.30f, 0, 0, 0, 0.35f + emiInt * 0.85f, true);
+
+                // 屋頂建築線腳（Cornice）與四面女兒牆
+                drawBox(b.x, b.h + 0.08f, b.z, b.w + 0.9f, 0.55f, b.d + 0.9f, 0.38f, 0.42f, 0.48f, 0.72f, 0.18f);
+                drawBox(b.x, b.h + 0.7f, b.z + b.d * 0.5f - 0.35f, b.w + 0.2f, 1.2f, 0.7f, 0.34f, 0.38f, 0.43f, 0.8f, 0.12f);
+                drawBox(b.x, b.h + 0.7f, b.z - b.d * 0.5f + 0.35f, b.w + 0.2f, 1.2f, 0.7f, 0.34f, 0.38f, 0.43f, 0.8f, 0.12f);
+
+                // 現代玻璃摩天樓頂部發光 LED 冠飾燈條（夕陽與夜景超美！）
+                if (b.style <= 2 && topY > 64f) {
+                    float[] cc = crownCols[b.id % 3];
+                    float cGlow = 0.25f + emiInt * 1.15f;
+                    Matrix.setIdentityM(modelM, 0);
+                    Matrix.translateM(modelM, 0, b.x, topY + 0.25f, b.z);
+                    Matrix.scaleM(modelM, 0, topW + 0.45f, 0.48f, topD + 0.45f);
+                    drawPbr(unitBox, modelM, 0, 0, cc[0], cc[1], cc[2], 0.2f, 0.3f, cc[0], cc[1], cc[2], cGlow, false);
+                }
 
                 if (b.helipad) {
                     Matrix.setIdentityM(modelM, 0);
-                    Matrix.translateM(modelM, 0, b.x, topY + 0.14f, b.z);
+                    Matrix.translateM(modelM, 0, b.x, topY + 0.16f, b.z);
                     float ps = Math.min(topW, topD) * 0.65f;
                     Matrix.scaleM(modelM, 0, ps, 1f, ps);
                     drawPbr(helipadMesh, modelM, tex.helipadTex, 0, 1, 1, 1, 0.85f, 0.05f, 0, 0, 0, 0, true);
                 } else {
-                    drawBox(b.x + topW * 0.18f, topY + 1.3f, b.z - topD * 0.15f, topW * 0.28f, 2.6f, topD * 0.24f,
-                        0.36f, 0.39f, 0.44f, 0.75f, 0.2f);
+                    // 屋頂機房 + 雙空調散熱主機
+                    drawBox(b.x + topW * 0.16f, topY + 1.6f, b.z - topD * 0.14f, topW * 0.30f, 3.2f, topD * 0.26f,
+                        0.36f, 0.39f, 0.44f, 0.75f, 0.22f);
+                    drawBox(b.x - topW * 0.18f, topY + 0.9f, b.z - topD * 0.22f, 2.8f, 1.8f, 2.2f,
+                        0.46f, 0.50f, 0.55f, 0.62f, 0.45f);
                 }
 
                 if (b.waterTower) {
@@ -469,68 +530,45 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
                     drawBox(wx, topY + 1.2f, wz, 2.6f, 2.4f, 0.28f, 0.32f, 0.36f, 0.40f, 0.4f, 0.7f);
                 }
 
+                // 時代廣場風格高解析發光看板 + 金屬外框
                 if (b.billboard) {
-                    float[] nc = neonCols[b.billboardColor % 4];
+                    float by = Math.min(b.h * 0.55f, 34f);
+                    float bw = b.w * 0.62f, bh = 6.2f;
+                    drawBox(b.x, by, b.z + b.d * 0.5f + 0.2f, bw + 0.7f, bh + 0.7f, 0.35f, 0.16f, 0.18f, 0.22f, 0.4f, 0.8f);
                     Matrix.setIdentityM(modelM, 0);
-                    Matrix.translateM(modelM, 0, b.x, Math.min(b.h * 0.65f, 36f), b.z + b.d * 0.5f + 0.35f);
-                    Matrix.scaleM(modelM, 0, b.w * 0.55f, 5.2f, 0.45f);
-                    drawPbr(unitBox, modelM, 0, 0, nc[0], nc[1], nc[2], 0.2f, 0.2f, nc[0], nc[1], nc[2], 0.8f + emiInt * 0.6f, false);
+                    Matrix.translateM(modelM, 0, b.x, by, b.z + b.d * 0.5f + 0.45f);
+                    Matrix.scaleM(modelM, 0, bw, bh, 0.18f);
+                    int bTex = tex.billboardTex[b.billboardColor % 4];
+                    drawPbr(unitBox, modelM, bTex, bTex, 1, 1, 1, 0.2f, 0.1f, 0, 0, 0, 0.65f + emiInt * 0.75f, false);
                 }
             }
 
-            // 摩天尖塔天線與紅色航空燈
+            // 摩天尖塔天線與紅色航空警示燈
             if (b.spire > 0f) {
                 Matrix.setIdentityM(modelM, 0);
                 Matrix.translateM(modelM, 0, b.x, topY + b.spire * 0.5f, b.z);
-                Matrix.scaleM(modelM, 0, 0.45f, b.spire, 0.45f);
-                drawPbr(unitCyl, modelM, 0, 0, 0.62f, 0.68f, 0.75f, 0.3f, 0.85f, 0, 0, 0, 0, false);
+                Matrix.scaleM(modelM, 0, 0.48f, b.spire, 0.48f);
+                drawPbr(unitCyl, modelM, 0, 0, 0.64f, 0.70f, 0.78f, 0.28f, 0.88f, 0, 0, 0, 0, false);
                 if (blink) {
                     Matrix.setIdentityM(modelM, 0);
                     Matrix.translateM(modelM, 0, b.x, topY + b.spire + 0.35f, b.z);
-                    Matrix.scaleM(modelM, 0, 0.65f, 0.65f, 0.65f);
-                    drawPbr(unitSphere, modelM, 0, 0, 1, 0.15f, 0.15f, 0.2f, 0, 1, 0.1f, 0.1f, 2.2f, false);
+                    Matrix.scaleM(modelM, 0, 0.68f, 0.68f, 0.68f);
+                    drawPbr(unitSphere, modelM, 0, 0, 1, 0.15f, 0.15f, 0.2f, 0, 1, 0.1f, 0.1f, 2.4f, false);
                 }
             }
         }
 
-        // 4. 路燈、街樹與城市街道氛圍
-        float lampGlow = lv == 0 ? 0.2f : (lv == 1 ? 1.1f : 2.0f);
-        for (int gx = -3; gx <= 3; gx++) {
-            for (int gz = -3; gz <= 3; gz++) {
-                float lx = gx * CityWorld.BLOCK + 21.5f, lz = gz * CityWorld.BLOCK + 21.5f;
-                if (Math.abs(lx - camX) > 150f || Math.abs(lz - camZ) > 150f) continue;
-                Matrix.setIdentityM(modelM, 0);
-                Matrix.translateM(modelM, 0, lx, 3.75f, lz);
-                Matrix.scaleM(modelM, 0, 0.16f, 7.5f, 0.16f);
-                drawPbr(unitCyl, modelM, 0, 0, 0.42f, 0.46f, 0.52f, 0.35f, 0.8f, 0, 0, 0, 0, false);
+        // 5. 路燈、十字路口紅綠燈號誌與多層次自然街樹
+        renderStreetProps(lv);
 
-                Matrix.setIdentityM(modelM, 0);
-                Matrix.translateM(modelM, 0, lx, 7.65f, lz);
-                Matrix.scaleM(modelM, 0, 0.36f, 0.26f, 0.36f);
-                drawPbr(unitSphere, modelM, 0, 0, 1f, 0.88f, 0.62f, 0.2f, 0, 1f, 0.82f, 0.48f, lampGlow, false);
-            }
-        }
+        // 6. 高空巡邏直升機（增加天空動態層次）
+        renderHelicopters(blink);
 
-        for (CityWorld.TreeProp t : world.trees) {
-            if (Math.abs(t.x - camX) > 170f || Math.abs(t.z - camZ) > 170f) continue;
-            Matrix.setIdentityM(modelM, 0);
-            Matrix.translateM(modelM, 0, t.x, 1.5f * t.scale, t.z);
-            Matrix.scaleM(modelM, 0, t.scale, t.scale, t.scale);
-            drawPbr(treeTrunkMesh, modelM, 0, 0, 0.32f, 0.22f, 0.15f, 0.92f, 0.02f, 0, 0, 0, 0, true);
-
-            Matrix.setIdentityM(modelM, 0);
-            Matrix.translateM(modelM, 0, t.x, 3.9f * t.scale, t.z);
-            Matrix.scaleM(modelM, 0, t.scale, t.scale * 0.92f, t.scale);
-            drawPbr(treeLeafMesh, modelM, 0, 0, 0.18f, 0.38f, 0.18f, 0.88f, 0.02f, 0, 0, 0, 0, true);
-        }
-
-        // 5. 寫實多部件車流（車身、玻璃車廂、輪胎、發光頭燈與紅尾燈、計程車頂燈）
+        // 7. 寫實多部件車流 + 行人
         renderCars(lv);
-
-        // 6. 人行道漫步行人（關節動態擺臂邁步）
         renderPedestrians();
 
-        // 7. 高空光環
+        // 8. 高空光環
         for (CityWorld.HoloRing r : world.rings) {
             if (r.collected) continue;
             Matrix.setIdentityM(modelM, 0);
@@ -540,14 +578,11 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
             drawPbr(ringMesh, modelM, 0, 0, 0.22f, 0.74f, 0.98f, 0.2f, 0.8f, 0.06f, 0.65f, 0.92f, 1.5f, false);
         }
 
-        // 8. 經典寫實 3D 蜘蛛人
+        // 9. 經典寫實 3D 蜘蛛人 + 3D 蛛絲 + 粒子
         heroRig.render(world, tex, (mesh, mat, tId, r, g, b, rg, mt, er, eg, eb, ei) ->
             drawPbr(mesh, mat, tId, 0, r, g, b, rg, mt, er, eg, eb, ei, true));
-
-        // 9. 3D 發光蛛絲線與錨點星芒
         renderWebLines();
 
-        // 10. 火花 / 碎片粒子
         for (CityWorld.Particle p : world.particles) {
             float k = CityWorld.clamp(p.life / p.maxLife, 0f, 1f);
             Matrix.setIdentityM(modelM, 0);
@@ -556,28 +591,196 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
             drawPbr(unitSphere, modelM, 0, 0, p.r, p.g, p.b, 0.2f, 0, p.r, p.g, p.b, 1.4f, false);
         }
 
-        // 11. 最後繪製大氣天空球（Depth LEQUAL + z=w 確保只填滿背景像素，極致省電高效）
+        // 10. 雙層立體雲海 + 地平線散射 + 繁星天空球
         renderSkyDome(lv, sd, sLen);
     }
 
+    /** 隔岸 360° 摩天樓遠景天際線 + 跨河大吊橋 */
+    private void renderHorizonAndBridge(int lv, float emiInt) {
+        for (HorizonTower ht : horizonTowers) {
+            Matrix.setIdentityM(modelM, 0);
+            Matrix.translateM(modelM, 0, ht.x, ht.h * 0.5f - 2.6f, ht.z);
+            Matrix.scaleM(modelM, 0, ht.w, ht.h, ht.d);
+            drawPbr(unitBox, modelM, tex.bldAlbedo[ht.style], tex.bldEmissive[ht.style],
+                0.85f, 0.88f, 0.94f, 0.45f, 0.45f, 0, 0, 0, emiInt * 0.85f, false);
+        }
+
+        // 跨河布魯克林風格大吊橋（位於北方河面上 z = -435m）
+        float bz = -435f;
+        float deckY = 26f;
+        // 橋面鋼構與路燈光帶
+        drawBox(0, deckY, bz, 560f, 3.6f, 16f, 0.26f, 0.29f, 0.34f, 0.65f, 0.55f);
+        float deckGlow = lv == 0 ? 0.15f : (lv == 1 ? 0.9f : 1.7f);
+        Matrix.setIdentityM(modelM, 0);
+        Matrix.translateM(modelM, 0, 0, deckY + 2.2f, bz + 7.5f);
+        Matrix.scaleM(modelM, 0, 540f, 0.8f, 0.6f);
+        drawPbr(unitBox, modelM, 0, 0, 1f, 0.86f, 0.55f, 0.2f, 0, 1f, 0.82f, 0.48f, deckGlow, false);
+
+        // 雙座哥德式石造主橋塔
+        for (float tx : new float[]{-125f, 125f}) {
+            drawBox(tx, 46f, bz - 6.5f, 10f, 96f, 6f, 0.52f, 0.50f, 0.47f, 0.82f, 0.08f);
+            drawBox(tx, 46f, bz + 6.5f, 10f, 96f, 6f, 0.52f, 0.50f, 0.47f, 0.82f, 0.08f);
+            drawBox(tx, 86f, bz, 11f, 9f, 19f, 0.56f, 0.54f, 0.50f, 0.80f, 0.08f);
+            drawBox(tx, 54f, bz, 10f, 6f, 18f, 0.52f, 0.50f, 0.47f, 0.82f, 0.08f);
+            // 懸索主纜線（塔頂往橋端延伸）
+            drawBridgeCable(tx, 90f, bz + 6.5f, tx * 2.15f, deckY + 2f, bz + 6.5f);
+            drawBridgeCable(tx, 90f, bz - 6.5f, tx * 2.15f, deckY + 2f, bz - 6.5f);
+        }
+        // 中央主跨度雙懸索
+        drawBridgeCable(-125f, 90f, bz + 6.5f, 0f, deckY + 6f, bz + 6.5f);
+        drawBridgeCable(125f, 90f, bz + 6.5f, 0f, deckY + 6f, bz + 6.5f);
+    }
+
+    private void drawBridgeCable(float ax, float ay, float az, float bx, float by, float bz) {
+        float dx = bx - ax, dy = by - ay, dz = bz - az;
+        float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        float mx = (ax + bx) * 0.5f, my = (ay + by) * 0.5f, mz = (az + bz) * 0.5f;
+        float angZ = (float) Math.toDegrees(Math.atan2(dy, dx));
+        Matrix.setIdentityM(modelM, 0);
+        Matrix.translateM(modelM, 0, mx, my, mz);
+        Matrix.rotateM(modelM, 0, angZ, 0, 0, 1);
+        Matrix.scaleM(modelM, 0, len, 1.15f, 1.15f);
+        drawPbr(unitBox, modelM, 0, 0, 0.62f, 0.66f, 0.72f, 0.35f, 0.75f, 0, 0, 0, 0, false);
+    }
+
+    /** 中央廣場（0,0）：花崗岩台座、綠意草坪與動態噴水池 */
+    private void renderCentralPlaza(int lv) {
+        if (Math.abs(camX) > 190f || Math.abs(camZ) > 190f) return;
+        // 廣場草坪四隅
+        for (float sx : new float[]{-12f, 12f}) {
+            for (float sz : new float[]{-12f, 12f}) {
+                drawBox(sx, 0.16f, sz, 11.5f, 0.32f, 11.5f, 0.20f, 0.42f, 0.19f, 0.90f, 0.02f);
+            }
+        }
+        // 中央花崗岩噴水池外環
+        Matrix.setIdentityM(modelM, 0);
+        Matrix.translateM(modelM, 0, 0, 0.45f, 0);
+        Matrix.scaleM(modelM, 0, 6.2f, 0.9f, 6.2f);
+        drawPbr(unitCyl, modelM, 0, 0, 0.58f, 0.60f, 0.64f, 0.78f, 0.1f, 0, 0, 0, 0, true);
+
+        // 噴水池波光水面
+        GLES30.glUniform1f(uWaterMode, 1f);
+        Matrix.setIdentityM(modelM, 0);
+        Matrix.translateM(modelM, 0, 0, 0.78f, 0);
+        Matrix.scaleM(modelM, 0, 5.4f, 0.15f, 5.4f);
+        drawPbr(unitCyl, modelM, 0, 0, 0.14f, 0.46f, 0.68f, 0.06f, 0.85f, 0.08f, 0.35f, 0.55f, lv == 2 ? 0.5f : 0.1f, false);
+        GLES30.glUniform1f(uWaterMode, 0f);
+
+        // 中央噴泉水柱（動態起伏）
+        float jetH = 2.8f + (float) Math.sin(world.time * 5.2f) * 0.45f;
+        Matrix.setIdentityM(modelM, 0);
+        Matrix.translateM(modelM, 0, 0, 0.9f + jetH * 0.5f, 0);
+        Matrix.scaleM(modelM, 0, 0.42f, jetH, 0.42f);
+        drawPbr(unitCyl, modelM, 0, 0, 0.82f, 0.94f, 1.0f, 0.15f, 0.2f, 0.55f, 0.82f, 1.0f, 0.45f, false);
+    }
+
+    /** 路燈、紅綠燈號誌與多層次有機街樹 */
+    private void renderStreetProps(int lv) {
+        float lampGlow = lv == 0 ? 0.2f : (lv == 1 ? 1.2f : 2.2f);
+        boolean greenPhase = ((int) (world.time * 0.25f) % 2) == 0;
+
+        for (int gx = -3; gx <= 3; gx++) {
+            for (int gz = -3; gz <= 3; gz++) {
+                float lx = gx * CityWorld.BLOCK + 21.5f, lz = gz * CityWorld.BLOCK + 21.5f;
+                if (Math.abs(lx - camX) > 145f || Math.abs(lz - camZ) > 145f) continue;
+
+                // 路燈燈桿 + 懸臂 + 暖白發光燈罩
+                Matrix.setIdentityM(modelM, 0);
+                Matrix.translateM(modelM, 0, lx, 3.8f, lz);
+                Matrix.scaleM(modelM, 0, 0.15f, 7.6f, 0.15f);
+                drawPbr(unitCyl, modelM, 0, 0, 0.36f, 0.40f, 0.46f, 0.35f, 0.8f, 0, 0, 0, 0, false);
+
+                drawBox(lx + 0.8f, 7.4f, lz, 1.7f, 0.14f, 0.14f, 0.36f, 0.40f, 0.46f, 0.35f, 0.8f);
+                Matrix.setIdentityM(modelM, 0);
+                Matrix.translateM(modelM, 0, lx + 1.55f, 7.25f, lz);
+                Matrix.scaleM(modelM, 0, 0.38f, 0.22f, 0.38f);
+                drawPbr(unitSphere, modelM, 0, 0, 1f, 0.88f, 0.62f, 0.2f, 0, 1f, 0.82f, 0.48f, lampGlow, false);
+
+                // 十字路口紅綠燈號誌盒
+                drawBox(lx, 5.6f, lz + 0.32f, 0.45f, 1.15f, 0.38f, 0.12f, 0.13f, 0.15f, 0.5f, 0.3f);
+                Matrix.setIdentityM(modelM, 0);
+                Matrix.translateM(modelM, 0, lx, greenPhase ? 5.32f : 5.88f, lz + 0.54f);
+                Matrix.scaleM(modelM, 0, 0.14f, 0.14f, 0.08f);
+                if (greenPhase) drawPbr(unitSphere, modelM, 0, 0, 0.15f, 1f, 0.45f, 0.2f, 0, 0.1f, 1f, 0.4f, 2.0f, false);
+                else drawPbr(unitSphere, modelM, 0, 0, 1f, 0.18f, 0.15f, 0.2f, 0, 1f, 0.12f, 0.1f, 2.0f, false);
+            }
+        }
+
+        // 多層次立體街樹（主冠 + 兩側簇葉，呈現自然明暗層次）
+        for (CityWorld.TreeProp t : world.trees) {
+            if (Math.abs(t.x - camX) > 165f || Math.abs(t.z - camZ) > 165f) continue;
+            float s = t.scale;
+            Matrix.setIdentityM(modelM, 0);
+            Matrix.translateM(modelM, 0, t.x, 1.5f * s, t.z);
+            Matrix.scaleM(modelM, 0, s, s, s);
+            drawPbr(treeTrunkMesh, modelM, 0, 0, 0.32f, 0.22f, 0.15f, 0.92f, 0.02f, 0, 0, 0, 0, true);
+
+            float[][] leaves = {
+                {0f, 3.8f, 0f, 1.05f, 0.18f, 0.40f, 0.17f},
+                {0.85f, 3.2f, 0.55f, 0.78f, 0.14f, 0.33f, 0.14f},
+                {-0.75f, 3.3f, -0.50f, 0.82f, 0.22f, 0.46f, 0.19f}
+            };
+            for (float[] lf : leaves) {
+                Matrix.setIdentityM(modelM, 0);
+                Matrix.translateM(modelM, 0, t.x + lf[0] * s, lf[1] * s, t.z + lf[2] * s);
+                Matrix.scaleM(modelM, 0, lf[3] * s, lf[3] * 0.88f * s, lf[3] * s);
+                drawPbr(treeLeafMesh, modelM, 0, 0, lf[4], lf[5], lf[6], 0.86f, 0.02f, 0, 0, 0, 0, true);
+            }
+        }
+    }
+
+    /** 2 架高空巡航直升機（增加天空動態細節） */
+    private void renderHelicopters(boolean blink) {
+        for (int i = 0; i < 2; i++) {
+            float ang = world.time * (i == 0 ? 0.11f : -0.09f) + i * 3.14f;
+            float rad = i == 0 ? 155f : 230f;
+            float hx = (float) Math.cos(ang) * rad;
+            float hz = (float) Math.sin(ang) * rad;
+            float hy = i == 0 ? 118f : 142f;
+            float yawDeg = (float) Math.toDegrees(-ang + (i == 0 ? 0f : (float) Math.PI));
+
+            Matrix.setIdentityM(modelM, 0);
+            Matrix.translateM(modelM, 0, hx, hy, hz);
+            Matrix.rotateM(modelM, 0, yawDeg, 0, 1, 0);
+            // 機身 + 尾桁
+            System.arraycopy(modelM, 0, tmpM, 0, 16);
+            Matrix.scaleM(tmpM, 0, 2.2f, 1.8f, 4.8f);
+            drawPbr(unitBox, tmpM, 0, 0, 0.18f, 0.22f, 0.28f, 0.3f, 0.65f, 0, 0, 0, 0, false);
+            System.arraycopy(modelM, 0, tmpM, 0, 16);
+            Matrix.translateM(tmpM, 0, 0, 0.2f, -4.5f);
+            Matrix.scaleM(tmpM, 0, 0.55f, 0.55f, 5.2f);
+            drawPbr(unitBox, tmpM, 0, 0, 0.22f, 0.26f, 0.32f, 0.35f, 0.6f, 0, 0, 0, 0, false);
+            // 高速旋轉旋翼
+            System.arraycopy(modelM, 0, tmpM, 0, 16);
+            Matrix.translateM(tmpM, 0, 0, 1.35f, 0);
+            Matrix.rotateM(tmpM, 0, world.time * 900f, 0, 1, 0);
+            Matrix.scaleM(tmpM, 0, 9.5f, 0.12f, 0.45f);
+            drawPbr(unitBox, tmpM, 0, 0, 0.15f, 0.15f, 0.18f, 0.4f, 0.5f, 0, 0, 0, 0, false);
+            // 閃爍航空導航燈
+            if (blink) {
+                System.arraycopy(modelM, 0, tmpM, 0, 16);
+                Matrix.translateM(tmpM, 0, 0, -1.0f, 1.8f);
+                Matrix.scaleM(tmpM, 0, 0.48f, 0.48f, 0.48f);
+                drawPbr(unitSphere, tmpM, 0, 0, 1, 0.96f, 0.85f, 0.1f, 0, 1, 0.95f, 0.8f, 2.6f, false);
+            }
+        }
+    }
+
     private void renderCars(int lv) {
-        float headGlow = lv == 0 ? 0.6f : (lv == 1 ? 1.5f : 2.5f);
+        float headGlow = lv == 0 ? 0.6f : (lv == 1 ? 1.5f : 2.6f);
         for (CityWorld.Car c : world.cars) {
             if (Math.abs(c.x - camX) > 190f || Math.abs(c.z - camZ) > 190f) continue;
             float ry = c.axisX ? (c.dir > 0 ? 90f : -90f) : (c.dir > 0 ? 0f : 180f);
 
-            // 車身烤漆
             Matrix.setIdentityM(modelM, 0);
             Matrix.translateM(modelM, 0, c.x, 0.56f, c.z);
             Matrix.rotateM(modelM, 0, ry, 0, 1, 0);
-            drawPbr(carBodyMesh, modelM, 0, 0, c.r, c.g, c.b, 0.24f, 0.68f, 0, 0, 0, 0, true);
+            drawPbr(carBodyMesh, modelM, 0, 0, c.r, c.g, c.b, 0.22f, 0.70f, 0, 0, 0, 0, true);
 
-            // 車頂與深色反光玻璃座艙
             System.arraycopy(modelM, 0, tmpM, 0, 16);
             Matrix.translateM(tmpM, 0, 0, 0.62f, -0.18f);
-            drawPbr(carCabinMesh, tmpM, 0, 0, 0.08f, 0.12f, 0.18f, 0.12f, 0.82f, 0, 0, 0, 0, false);
+            drawPbr(carCabinMesh, tmpM, 0, 0, 0.08f, 0.12f, 0.18f, 0.10f, 0.84f, 0, 0, 0, 0, false);
 
-            // 黃色計程車頂燈
             if (c.isTaxi) {
                 System.arraycopy(modelM, 0, tmpM, 0, 16);
                 Matrix.translateM(tmpM, 0, 0, 1.02f, -0.10f);
@@ -585,7 +788,6 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
                 drawPbr(unitBox, tmpM, 0, 0, 1f, 0.86f, 0.2f, 0.2f, 0, 1f, 0.82f, 0.15f, 1.4f, false);
             }
 
-            // 雙前白頭燈 + 雙後紅尾燈
             for (float sx : new float[]{-0.68f, 0.68f}) {
                 System.arraycopy(modelM, 0, tmpM, 0, 16);
                 Matrix.translateM(tmpM, 0, sx, 0.02f, 2.24f);
@@ -611,17 +813,14 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
             Matrix.rotateM(modelM, 0, yawDeg, 0, 1, 0);
             Matrix.scaleM(modelM, 0, sc, sc, sc);
 
-            // 軀幹外套
             System.arraycopy(modelM, 0, tmpM, 0, 16);
             Matrix.translateM(tmpM, 0, 0, 1.06f, 0);
             drawPbr(pedTorsoMesh, tmpM, 0, 0, p.coatR, p.coatG, p.coatB, 0.82f, 0.05f, 0, 0, 0, 0, true);
 
-            // 頭部
             System.arraycopy(modelM, 0, tmpM, 0, 16);
             Matrix.translateM(tmpM, 0, 0, 1.52f, 0);
             drawPbr(pedHeadMesh, tmpM, 0, 0, p.skinR, p.skinG, p.skinB, 0.72f, 0.02f, 0, 0, 0, 0, true);
 
-            // 雙臂自然前後擺動
             for (int side : new int[]{-1, 1}) {
                 System.arraycopy(modelM, 0, tmpM, 0, 16);
                 Matrix.translateM(tmpM, 0, side * 0.25f, 1.28f, 0);
@@ -630,7 +829,6 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
                 drawPbr(pedLimbMesh, tmpM, 0, 0, p.coatR * 0.92f, p.coatG * 0.92f, p.coatB * 0.92f, 0.82f, 0.04f, 0, 0, 0, 0, true);
             }
 
-            // 雙腿自然邁步
             for (int side : new int[]{-1, 1}) {
                 System.arraycopy(modelM, 0, tmpM, 0, 16);
                 Matrix.translateM(tmpM, 0, side * 0.11f, 0.76f, 0);
@@ -679,7 +877,6 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
         float mx = (ax + bx) * 0.5f, my = (ay + by) * 0.5f, mz = (az + bz) * 0.5f;
         float ux = dx / len, uy = dy / len, uz = dz / len;
 
-        // 建構 Y 軸對齊 (ux, uy, uz) 的旋轉矩陣
         float rx, ry, rz;
         if (Math.abs(uy) < 0.99f) { rx = uz; ry = 0f; rz = -ux; }
         else { rx = 1f; ry = 0f; rz = 0f; }
@@ -701,7 +898,6 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
         GLES30.glCullFace(GLES30.GL_FRONT);
         skyProg.use();
 
-        // 移除平移只保留鏡頭旋轉
         System.arraycopy(viewM, 0, tmpM, 0, 16);
         tmpM[12] = 0f; tmpM[13] = 0f; tmpM[14] = 0f;
         Matrix.multiplyMM(mvpM, 0, projM, 0, tmpM, 0);
@@ -761,7 +957,6 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
         mesh.draw();
     }
 
-    /** 螢幕觸控點 (nx, ny in 0..1) 反投影至 3D 射線，直接射絲黏住該棟大樓！ */
     public float[] pickBuildingPoint(float nx, float ny) {
         float ndcX = nx * 2f - 1f;
         float ndcY = -(ny * 2f - 1f);

@@ -53,7 +53,7 @@ public final class ShaderProgram {
         GLES30.glDeleteProgram(programId);
     }
 
-    /* ==================== 1. PBR 寫實主場景 Shader ==================== */
+    /* ==================== 1. PBR 寫實主場景 Shader（含高度 AO、水面波紋反射、微法線細節） ==================== */
     public static final String PBR_VERT =
         "#version 300 es\n" +
         "precision highp float;\n" +
@@ -96,6 +96,8 @@ public final class ShaderProgram {
         "uniform float uUseTex;\n" +
         "uniform float uUseEmiMap;\n" +
         "uniform float uReceiveShadow;\n" +
+        "uniform float uWaterMode;\n" +
+        "uniform float uTime;\n" +
 
         "uniform vec3 uCamPos;\n" +
         "uniform vec3 uSunDir;\n" +
@@ -115,7 +117,7 @@ public final class ShaderProgram {
         "  vec3 proj = lsPos.xyz / lsPos.w;\n" +
         "  proj = proj * 0.5 + 0.5;\n" +
         "  if (proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99 || proj.z > 0.995) return 1.0;\n" +
-        "  float bias = max(0.0018 * (1.0 - dot(N, L)), 0.00055);\n" +
+        "  float bias = max(0.0016 * (1.0 - dot(N, L)), 0.0005);\n" +
         "  float shadow = 0.0;\n" +
         "  vec2 texel = vec2(1.0 / 2048.0);\n" +
         "  for (int x = -1; x <= 1; x++) {\n" +
@@ -137,6 +139,15 @@ public final class ShaderProgram {
         "  vec3 albedo = pow(texCol.rgb, vec3(2.2)) * uBaseColor.rgb;\n" +
         "  float alpha = texCol.a * uBaseColor.a;\n" +
         "  vec3 N = normalize(vNorm);\n" +
+
+        "  // 動態水面波紋法線擾動（哈德遜河面與中央廣場噴水池）\n" +
+        "  if (uWaterMode > 0.5) {\n" +
+        "    vec2 wp = vWorldPos.xz * 0.14;\n" +
+        "    float w1 = sin(wp.x * 1.9 + uTime * 1.6) * cos(wp.y * 1.4 - uTime * 1.2);\n" +
+        "    float w2 = sin(wp.x * 4.3 - wp.y * 3.1 + uTime * 2.4) * 0.45;\n" +
+        "    N = normalize(vec3((w1 + w2) * 0.075, 1.0, (w1 - w2) * 0.075));\n" +
+        "  }\n" +
+
         "  vec3 V = normalize(uCamPos - vWorldPos);\n" +
         "  vec3 L = normalize(uSunDir);\n" +
         "  vec3 H = normalize(V + L);\n" +
@@ -146,43 +157,48 @@ public final class ShaderProgram {
         "  float NdotH = max(dot(N, H), 0.0);\n" +
         "  float shadow = calcShadow(vLightSpacePos, N, L);\n" +
 
-        "  // 半球環境光\n" +
-        "  vec3 hemi = mix(uHemiGnd, uHemiSky, N.y * 0.5 + 0.5);\n" +
-        "  vec3 diff = albedo * (1.0 - uMetalness * 0.72) * (hemi * 0.55 + uSunColor * NdotL * shadow);\n" +
+        "  // 街道接地環境遮蔽（Height AO），讓摩天大樓底部與地面產生真實接觸陰影\n" +
+        "  float streetAO = mix(0.68, 1.0, smoothstep(0.0, 9.5, vWorldPos.y));\n" +
+        "  if (uWaterMode > 0.5) streetAO = 1.0;\n" +
 
-        "  // PBR 鏡面高光與菲涅爾環境天空反射（玻璃帷幕與戰衣高光）\n" +
-        "  float rough = clamp(uRoughness, 0.06, 0.98);\n" +
-        "  float shininess = mix(180.0, 6.0, rough * rough);\n" +
-        "  float specPow = pow(NdotH, shininess) * mix(1.6, 0.08, rough);\n" +
+        "  // 半球環境光\n" +
+        "  vec3 hemi = mix(uHemiGnd, uHemiSky, N.y * 0.5 + 0.5) * streetAO;\n" +
+        "  vec3 diff = albedo * (1.0 - uMetalness * 0.72) * (hemi * 0.58 + uSunColor * NdotL * shadow);\n" +
+
+        "  // PBR 鏡面高光與菲涅爾環境天空反射（玻璃帷幕、水面波光與戰衣高光）\n" +
+        "  float rough = clamp(uRoughness, 0.05, 0.98);\n" +
+        "  float shininess = mix(220.0, 6.0, rough * rough);\n" +
+        "  float specPow = pow(NdotH, shininess) * mix(2.0, 0.08, rough);\n" +
         "  vec3 F0 = mix(vec3(0.04), albedo, uMetalness);\n" +
         "  vec3 F = F0 + (1.0 - F0) * pow(1.0 - NdotV, 4.0);\n" +
-        "  vec3 spec = uSunColor * specPow * F * shadow * 1.45;\n" +
+        "  vec3 spec = uSunColor * specPow * F * shadow * 1.55;\n" +
 
-        "  // 程式化天空環境反射\n" +
+        "  // 寫實天空與地平線城市反光（IBL）\n" +
         "  vec3 R = reflect(-V, N);\n" +
-        "  vec3 envRefl = mix(uSkyHorizon * 0.75, uSkyZenith, clamp(R.y * 0.7 + 0.3, 0.0, 1.0));\n" +
-        "  float sunGlint = pow(max(dot(R, L), 0.0), mix(64.0, 4.0, rough));\n" +
-        "  envRefl += uSunColor * sunGlint * 0.55;\n" +
-        "  vec3 ibl = envRefl * F * (1.0 - rough * 0.78) * 1.15;\n" +
+        "  float upMix = smoothstep(-0.1, 0.65, R.y);\n" +
+        "  vec3 envRefl = mix(uSkyHorizon * 0.85, uSkyZenith, upMix);\n" +
+        "  float sunGlint = pow(max(dot(R, L), 0.0), mix(96.0, 5.0, rough));\n" +
+        "  envRefl += uSunColor * sunGlint * 0.68;\n" +
+        "  vec3 ibl = envRefl * F * (1.0 - rough * 0.78) * 1.28 * streetAO;\n" +
 
-        "  // 輪廓補光（Rim Light）讓角色與建築在夕陽與夜晚更有立體層次\n" +
+        "  // 輪廓補光（Rim Light）\n" +
         "  float rim = pow(1.0 - NdotV, 3.2) * (0.35 + 0.65 * max(dot(N, -L), 0.0));\n" +
-        "  vec3 rimCol = uRimColor * rim * 0.35;\n" +
+        "  vec3 rimCol = uRimColor * rim * 0.36;\n" +
 
-        "  // 夜間窗光與霓虹自發光\n" +
+        "  // 夜間窗光、霓虹看板與招牌自發光\n" +
         "  vec3 emi = uEmissiveColor * uEmissiveInt;\n" +
         "  if (uUseEmiMap > 0.5) {\n" +
         "    vec3 emiTex = pow(texture(uEmissiveMap, vUV).rgb, vec3(2.2));\n" +
-        "    emi += emiTex * uEmissiveInt * 1.85;\n" +
+        "    emi += emiTex * uEmissiveInt * 1.95;\n" +
         "  }\n" +
 
         "  vec3 color = diff + spec + ibl + rimCol + emi;\n" +
 
-        "  // 高度與距離大氣霧氣\n" +
+        "  // 高度與距離大氣透視霧\n" +
         "  float dist = length(uCamPos - vWorldPos);\n" +
         "  float fogF = clamp((dist - uFogNear) / max(1.0, uFogFar - uFogNear), 0.0, 1.0);\n" +
-        "  fogF *= clamp(1.18 - vWorldPos.y * 0.0022, 0.45, 1.0);\n" +
-        "  color = mix(color, uFogColor, fogF * fogF * 0.92);\n" +
+        "  fogF *= clamp(1.16 - vWorldPos.y * 0.0020, 0.42, 1.0);\n" +
+        "  color = mix(color, uFogColor, fogF * fogF * 0.90);\n" +
 
         "  color = acesToneMap(color * uExposure);\n" +
         "  color = pow(color, vec3(1.0 / 2.2));\n" +
@@ -204,7 +220,7 @@ public final class ShaderProgram {
         "precision highp float;\n" +
         "void main() {}\n";
 
-    /* ==================== 3. 大氣天空球 + 雲層 + 星空 Shader ==================== */
+    /* ==================== 3. 大氣天空球 + 立體雙層雲海 + 都市地平線光暈 + 星空 ==================== */
     public static final String SKY_VERT =
         "#version 300 es\n" +
         "precision highp float;\n" +
@@ -238,35 +254,44 @@ public final class ShaderProgram {
         "}\n" +
         "float fbm(vec2 p) {\n" +
         "  float v = 0.0, a = 0.5;\n" +
-        "  for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; }\n" +
+        "  for (int i = 0; i < 5; i++) { v += a * noise(p); p *= 2.04; a *= 0.5; }\n" +
         "  return v;\n" +
         "}\n" +
         "void main() {\n" +
         "  vec3 d = normalize(vDir);\n" +
         "  float h = clamp(d.y, 0.0, 1.0);\n" +
-        "  vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.26, h));\n" +
-        "  col = mix(col, uZenith, smoothstep(0.22, 0.85, h));\n" +
+        "  vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.24, h));\n" +
+        "  col = mix(col, uZenith, smoothstep(0.20, 0.85, h));\n" +
+
+        "  // 地平線都市大氣散射光暈\n" +
+        "  float horBand = exp(-abs(d.y) * 9.0);\n" +
+        "  col += uHorizon * horBand * 0.24;\n" +
 
         "  // 太陽本體與米氏散射光暈\n" +
         "  float sd = max(dot(d, normalize(uSunDir)), 0.0);\n" +
-        "  col += uSunCol * pow(sd, 12.0) * 0.32;\n" +
-        "  col += uSunCol * pow(sd, 180.0) * 1.55;\n" +
+        "  col += uSunCol * pow(sd, 9.0) * 0.34;\n" +
+        "  col += uSunCol * pow(sd, 160.0) * 1.75;\n" +
 
-        "  // 寫實流動雲層\n" +
-        "  if (d.y > 0.04) {\n" +
-        "    vec2 cuv = d.xz / (d.y + 0.18) * 1.65 + vec2(uTime * 0.008, uTime * 0.003);\n" +
-        "    float c = smoothstep(0.48, 0.78, fbm(cuv));\n" +
-        "    vec3 cloudCol = mix(uHorizon * 1.15, uSunCol * 1.25, pow(sd, 3.0) * 0.65);\n" +
-        "    col = mix(col, cloudCol, c * smoothstep(0.04, 0.22, d.y) * (1.0 - uStarAlpha * 0.72) * 0.58);\n" +
+        "  // 雙層立體積雲（亮部受陽面 + 暗部雲底陰影）\n" +
+        "  if (d.y > 0.025) {\n" +
+        "    vec2 cuv = d.xz / (d.y + 0.16) * 1.55 + vec2(uTime * 0.007, uTime * 0.0025);\n" +
+        "    float n1 = fbm(cuv);\n" +
+        "    float n2 = fbm(cuv + normalize(uSunDir).xz * 0.12);\n" +
+        "    float c = smoothstep(0.46, 0.78, n1);\n" +
+        "    float lit = clamp((n1 - n2) * 2.4 + 0.58, 0.18, 1.0);\n" +
+        "    vec3 cloudDark = mix(uMid * 0.68, uHorizon * 0.75, 0.4);\n" +
+        "    vec3 cloudLit = mix(uHorizon * 1.25, uSunCol * 1.35, pow(sd, 2.5) * 0.72);\n" +
+        "    vec3 cloudCol = mix(cloudDark, cloudLit, lit);\n" +
+        "    col = mix(col, cloudCol, c * smoothstep(0.025, 0.20, d.y) * (1.0 - uStarAlpha * 0.76) * 0.68);\n" +
         "  }\n" +
 
-        "  // 夜晚閃爍繁星\n" +
-        "  if (uStarAlpha > 0.02 && d.y > 0.08) {\n" +
-        "    vec2 sg = floor(d.xz / (d.y + 0.45) * 165.0);\n" +
+        "  // 夜晚閃爍繁星與微弱銀河感\n" +
+        "  if (uStarAlpha > 0.02 && d.y > 0.06) {\n" +
+        "    vec2 sg = floor(d.xz / (d.y + 0.42) * 190.0);\n" +
         "    float st = hash21(sg);\n" +
-        "    if (st > 0.992) {\n" +
-        "      float tw = 0.6 + 0.4 * sin(uTime * 3.0 + st * 900.0);\n" +
-        "      col += vec3(0.88, 0.93, 1.0) * uStarAlpha * tw * smoothstep(0.08, 0.35, d.y) * 1.3;\n" +
+        "    if (st > 0.990) {\n" +
+        "      float tw = 0.55 + 0.45 * sin(uTime * 3.2 + st * 900.0);\n" +
+        "      col += vec3(0.88, 0.94, 1.0) * uStarAlpha * tw * smoothstep(0.06, 0.30, d.y) * 1.45;\n" +
         "    }\n" +
         "  }\n" +
 
