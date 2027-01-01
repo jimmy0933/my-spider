@@ -1,277 +1,976 @@
-/* 遊戲規則：物理、關卡、怪獸、聲音。座標用 960x540 左右的 2D 平面，畫面由 view.js 負責。 */
+/* 蜘蛛人 3D：物理引擎、城市生成、射絲擺盪、鎖定飛躍、飛簷走壁與程式化音效 */
 'use strict';
-const H=540,GY=462,GRAV=.55,RANGE=600,T2=Math.PI*2;
-let W=960,T=0;
-let finish=()=>{};
-const $=i=>document.getElementById(i);
-/* ---------- 小工具 ---------- */
-const rng=a=>()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
-const hash=n=>{const s=Math.sin(n*127.1+311.7)*43758.5453;return s-Math.floor(s)};
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),sgn=v=>v>0?1:v<0?-1:0,dist=(a,b,c,d)=>Math.hypot(c-a,d-b);
-const mod=(a,b)=>((a%b)+b)%b,pick=(a,r)=>a[Math.floor(r*a.length)];
-const mix=(a,b,t)=>'#'+[1,3,5].map(i=>{const x=parseInt(a.slice(i,i+2),16),y=parseInt(b.slice(i,i+2),16);return Math.round(x+(y-x)*t).toString(16).padStart(2,'0')}).join('');
 
-/* ---------- 聲音 ---------- */
-let AC=null,muted=false,beat=0,nextBeat=0;
-try{muted=localStorage.getItem('silk-mute')==='1'}catch(e){}
-function audio(){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume()}catch(e){}}
-function tone(a,b,d,type='sine',v=.12,at=0){
-  if(muted||!AC)return;
-  const t=AC.currentTime+at,o=AC.createOscillator(),g=AC.createGain();o.type=type;
-  o.frequency.setValueAtTime(a,t);o.frequency.exponentialRampToValueAtTime(b,t+d);
-  g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(AC.destination);o.start(t);o.stop(t+d+.02);
+const DT = 1 / 60;
+const GRAV = 27.5;
+const BLOCK = 58;          // 每個街區間距（公尺）
+const GRID_HALF = 5;       // 11x11 街區 = 638m x 638m
+const CITY_LIMIT = (GRID_HALF + 0.65) * BLOCK;
+const WEB_RANGE = 118;     // 最大射絲距離
+const ZIP_RANGE = 96;      // 最大屋頂飛躍距離
+const T2 = Math.PI * 2;
+
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const sgn = v => (v > 0 ? 1 : v < 0 ? -1 : 0);
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123; return s - Math.floor(s); };
+const rng = seed => {
+  let a = seed | 0;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+const angDiff = (a, b) => {
+  let d = ((b - a + Math.PI) % T2 + T2) % T2 - Math.PI;
+  return d;
+};
+
+/* ---------- 程式化寫實音效 ---------- */
+let AC = null, muted = false;
+let windGain = null, windFilter = null;
+try { muted = localStorage.getItem('spidey-mute') === '1'; } catch (e) {}
+
+function audioInit() {
+  try {
+    if (!AC) {
+      AC = new (window.AudioContext || window.webkitAudioContext)();
+      // 持續風聲（白噪音 + 帶通濾波器，隨速度動態調整）
+      const buf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      const src = AC.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      windFilter = AC.createBiquadFilter();
+      windFilter.type = 'bandpass';
+      windFilter.frequency.value = 320;
+      windFilter.Q.value = 1.4;
+      windGain = AC.createGain();
+      windGain.gain.value = 0.0001;
+      src.connect(windFilter).connect(windGain).connect(AC.destination);
+      src.start();
+    }
+    if (AC.state === 'suspended') AC.resume();
+  } catch (e) {}
 }
-const S={silk:()=>tone(700,1500,.12,'triangle',.1),stick:()=>tone(420,240,.09,'triangle',.16),whack:()=>tone(240,90,.12,'square',.07),
-  hit:()=>tone(520,180,.14,'square',.07),coin:()=>{tone(990,990,.06);tone(1320,1320,.12,'sine',.12,.06)},ouch:()=>tone(330,120,.28,'sawtooth',.08),
-  jump:()=>tone(320,620,.13,'sine',.12),ko:()=>[520,660,880].forEach((f,i)=>tone(f,f*1.2,.1,'triangle',.12,i*.06)),
-  win:()=>[523,659,784,988,1175].forEach((f,i)=>tone(f,f,.25,'triangle',.13,i*.12))};
-function music(){ // 隨關卡種子排出來的五聲音階小調子
-  if(!AC||muted)return;
-  const now=AC.currentTime;if(nextBeat<now)nextBeat=now+.05;
-  if(nextBeat-now<.12){
-    const sc=[0,2,4,7,9,12,14,16],h=hash((beat%32)*3.7+G.lv*11),base=[262,294,220][G.lv];
-    if(h>.28)tone(base*2**(sc[Math.floor(h*97)%8]/12),base*2**(sc[Math.floor(h*97)%8]/12),.22,'triangle',.028,nextBeat-now);
-    if(beat%4===0)tone(base/2*[1,1,1.335,1.498][(beat>>3)%4],base/2*[1,1,1.335,1.498][(beat>>3)%4],.35,'sine',.05,nextBeat-now);
-    beat++;nextBeat+=.21;
+
+function updateWindAudio(speed, active) {
+  if (!AC || !windGain || !windFilter) return;
+  const now = AC.currentTime;
+  if (muted || !active) {
+    windGain.gain.setTargetAtTime(0.0001, now, 0.08);
+    return;
+  }
+  const k = clamp((speed - 8) / 36, 0, 1);
+  windGain.gain.setTargetAtTime(0.0001 + k * k * 0.14, now, 0.08);
+  windFilter.frequency.setTargetAtTime(220 + k * 1150, now, 0.08);
+}
+
+function noiseBurst(dur, freqStart, freqEnd, vol, q = 2.0) {
+  if (muted || !AC) return;
+  const now = AC.currentTime;
+  const len = Math.max(1, Math.floor(AC.sampleRate * dur));
+  const buf = AC.createBuffer(1, len, AC.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.6);
+  const src = AC.createBufferSource();
+  src.buffer = buf;
+  const f = AC.createBiquadFilter();
+  f.type = 'bandpass';
+  f.Q.value = q;
+  f.frequency.setValueAtTime(freqStart, now);
+  f.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + dur);
+  const g = AC.createGain();
+  g.gain.setValueAtTime(vol, now);
+  g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  src.connect(f).connect(g).connect(AC.destination);
+  src.start(now);
+}
+
+function tone(a, b, dur, type = 'sine', vol = 0.09, delay = 0) {
+  if (muted || !AC) return;
+  const t = AC.currentTime + delay;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(a, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(20, b), t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(AC.destination);
+  o.start(t);
+  o.stop(t + dur + 0.02);
+}
+
+const SFX = {
+  thwip: () => {
+    noiseBurst(0.11, 3400, 950, 0.22, 3.2);
+    tone(1100, 320, 0.08, 'triangle', 0.09);
+  },
+  zip: () => {
+    noiseBurst(0.14, 4200, 1400, 0.24, 2.8);
+    tone(680, 1420, 0.13, 'sine', 0.08);
+    tone(980, 1950, 0.12, 'triangle', 0.06, 0.04);
+  },
+  release: () => {
+    noiseBurst(0.22, 900, 260, 0.14, 1.3);
+    tone(240, 440, 0.12, 'sine', 0.05);
+  },
+  jump: () => {
+    tone(190, 460, 0.13, 'sine', 0.09);
+    noiseBurst(0.08, 1200, 450, 0.08, 1.5);
+  },
+  land: (impact = 1) => {
+    const v = clamp(impact, 0.3, 1.2);
+    tone(110, 42, 0.12, 'sine', 0.14 * v);
+    noiseBurst(0.09, 480, 120, 0.12 * v, 1.0);
+  },
+  ring: (combo = 1) => {
+    const base = 523 * Math.pow(1.06, Math.min(combo, 12));
+    tone(base, base * 1.25, 0.14, 'triangle', 0.11);
+    tone(base * 1.5, base * 2, 0.18, 'sine', 0.09, 0.06);
+  },
+  complete: () => {
+    [523, 659, 784, 1046].forEach((f, i) => tone(f, f * 1.02, 0.32, 'triangle', 0.11, i * 0.09));
+  }
+};
+
+/* ---------- 關卡 / 時段設定 ---------- */
+const LV = [
+  { name: '曼哈頓晨光', sub: 'MIDTOWN DAYLIGHT', desc: '晴朗藍天與高反光玻璃帷幕摩天樓群', goal: 15, seed: 20271 },
+  { name: '夕陽金輝',   sub: 'GOLDEN SUNSET',    desc: '低角度金色斜陽穿透摩天峽谷，窗光漸亮', goal: 15, seed: 20272 },
+  { name: '霓虹夜城',   sub: 'MIDNIGHT NEON',    desc: '璀璨都市夜景、大樓燈火與穿梭車流光軌', goal: 15, seed: 20273 }
+];
+
+let bestScore = [0, 0, 0];
+try { bestScore = JSON.parse(localStorage.getItem('spidey-best')) || bestScore; } catch (e) {}
+
+/* ---------- 全域遊戲狀態 ---------- */
+let mode = 'title'; // 'title' | 'play' | 'pause' | 'end'
+let T = 0;
+let G = null;
+let P = null;
+let buildings = [];
+let rings = [];
+let cars = [];
+let particles = [];
+let zipTarget = null;
+let camYaw = 0;       // 攝影機水平角（弧度，0 代表朝 -Z）
+let camPitch = 0.22;  // 攝影機俯仰角
+let onMissionComplete = () => {};
+
+const input = {
+  moveX: 0, // -1..1 (右正)
+  moveZ: 0, // -1..1 (前正)
+  sprint: false
+};
+
+/* ---------- 3D 城市生成 ---------- */
+const STYLES = ['glass_blue', 'glass_dark', 'glass_teal', 'limestone', 'brick', 'artdeco'];
+
+function generateCity(seed) {
+  const R = rng(seed);
+  buildings = [];
+  rings = [];
+  cars = [];
+  let id = 0;
+
+  for (let gx = -GRID_HALF; gx <= GRID_HALF; gx++) {
+    for (let gz = -GRID_HALF; gz <= GRID_HALF; gz++) {
+      // 中央廣場 (0, 0) 保留空地作為起點與低空穿梭區
+      if (gx === 0 && gz === 0) continue;
+
+      const cx = gx * BLOCK;
+      const cz = gz * BLOCK;
+      const distCenter = Math.hypot(gx, gz);
+
+      // 越靠近市中心越高的摩天大樓
+      const isLandmark = (gx === 0 && gz === -1) || (gx === 1 && gz === -2) || (gx === -2 && gz === -1);
+      const baseH = isLandmark
+        ? 112 + R() * 34
+        : Math.max(24, (98 - distCenter * 8.5) * (0.55 + R() * 0.72));
+
+      const w = isLandmark ? 34 : 24 + R() * 14;
+      const d = isLandmark ? 34 : 24 + R() * 14;
+      const ox = (R() - 0.5) * (38 - w);
+      const oz = (R() - 0.5) * (38 - d);
+
+      let style;
+      if (isLandmark) style = R() < 0.6 ? 'glass_blue' : 'artdeco';
+      else if (baseH > 68) style = STYLES[Math.floor(R() * 3)]; // 玻璃帷幕高樓
+      else if (baseH > 46) style = STYLES[Math.floor(R() * 5)];
+      else style = R() < 0.55 ? 'brick' : 'limestone';
+
+      const b = {
+        id: id++,
+        x: cx + ox,
+        z: cz + oz,
+        w, d,
+        h: Math.round(baseH),
+        style,
+        seed: R(),
+        setback: null,
+        spire: 0,
+        waterTower: false,
+        helipad: false,
+        billboard: false
+      };
+
+      // 高樓退縮層（Setback）與屋頂設施
+      if (b.h > 62 && R() < 0.68) {
+        const sh = Math.round(12 + R() * 20);
+        b.setback = { w: w * (0.62 + R() * 0.14), d: d * (0.62 + R() * 0.14), h: sh };
+        b.topH = b.h + sh;
+      } else {
+        b.topH = b.h;
+      }
+
+      if (isLandmark || (b.topH > 88 && R() < 0.6)) b.spire = 16 + R() * 18;
+      if ((style === 'brick' || style === 'limestone') && b.h < 68 && R() < 0.58) b.waterTower = true;
+      if (b.style.startsWith('glass') && !b.spire && b.topH > 60 && R() < 0.45) b.helipad = true;
+      if (distCenter <= 3.2 && R() < 0.35) b.billboard = true;
+
+      // 預先計算此建物的屋頂飛躍鎖定點（四角 + 中心屋頂邊緣）
+      const hw = w * 0.5, hd = d * 0.5;
+      b.zipPoints = [
+        { x: b.x - hw + 1.2, y: b.h, z: b.z - hd + 1.2, b },
+        { x: b.x + hw - 1.2, y: b.h, z: b.z - hd + 1.2, b },
+        { x: b.x - hw + 1.2, y: b.h, z: b.z + hd - 1.2, b },
+        { x: b.x + hw - 1.2, y: b.h, z: b.z + hd - 1.2, b }
+      ];
+      if (b.setback) {
+        b.zipPoints.push({ x: b.x, y: b.topH, z: b.z, b });
+      }
+      buildings.push(b);
+    }
+  }
+
+  // 生成高空光環（穿梭檢查點），分佈在大道峽谷與屋頂上方
+  const ringSpots = [];
+  for (let i = 0; i < 24; i++) {
+    const lane = (Math.floor(R() * 7) - 3) * BLOCK + BLOCK * 0.5;
+    const along = (R() * 6 - 3) * BLOCK;
+    const horiz = i % 2 === 0;
+    const x = horiz ? along : lane;
+    const z = horiz ? lane : along;
+    const y = 26 + R() * 52;
+    ringSpots.push({
+      id: i,
+      x, y, z,
+      rotY: horiz ? Math.PI * 0.5 : 0,
+      collected: false,
+      pulse: R() * T2
+    });
+  }
+  rings = ringSpots;
+
+  // 生成穿梭於街道的寫實車流
+  for (let i = 0; i < 44; i++) {
+    const axis = i % 2 === 0 ? 'x' : 'z';
+    const laneIdx = (Math.floor(R() * 9) - 4);
+    const dir = R() < 0.5 ? 1 : -1;
+    const roadCenter = laneIdx * BLOCK + BLOCK * 0.5;
+    const laneOffset = dir * 3.4;
+    const pos = (R() * 2 - 1) * (CITY_LIMIT - 20);
+    cars.push({
+      axis, dir,
+      x: axis === 'x' ? pos : roadCenter + laneOffset,
+      z: axis === 'z' ? pos : roadCenter + laneOffset,
+      speed: 11 + R() * 9,
+      col: ['#d6dce4', '#1d242e', '#8f2424', '#2a4d6e', '#e5b83b', '#4d5560'][Math.floor(R() * 6)]
+    });
   }
 }
 
-/* ---------- 關卡 ---------- */
-const LV=[
- {name:'鈕扣街',time:'早晨',goal:6,want:2},
- {name:'毛衣坡',time:'黃昏',goal:9,want:3},
- {name:'星星棚',time:'夜晚',goal:8,want:3,boss:true}];
-let opened=1,best=[0,0,0];try{opened=clamp(+localStorage.getItem('silk-open')||1,1,3);best=JSON.parse(localStorage.getItem('silk-best'))||best}catch(e){}
+/* ---------- 載入關卡 ---------- */
+function loadLevel(lvIndex) {
+  const L = LV[lvIndex] || LV[0];
+  generateCity(L.seed);
+  particles = [];
+  zipTarget = null;
 
-let G,P,blds,items,deco,mons,pils,shots,parts,genX,R,bid,cam={x:0},mode='title';
-const keys={left:false,right:false},seen={};
-function load(lv){
-  R=rng(lv*977+Date.now()%9999);bid=0;
-  G={lv,t:0,stars:0,kills:0,hearts:5,cd:200,n:0,boss:false,over:0,shake:0,fall:0,stop:0};
-  P={x:170,y:GY-28,vx:0,vy:0,f:1,gr:true,jumps:0,an:null,pend:null,rope:0,rt:0,at:0,gt:0,inv:0,hit:0,hcd:0,scd:0,aim:0,run:0,sid:null,miss:null,held:null,scarf:[],glide:false,sq:0};
-  for(let i=0;i<9;i++)P.scarf.push({x:P.x-i*4,y:P.y-8});
-  blds=[];items=[];deco=[];mons=[];pils=[];shots=[];parts=[];genX=330;cam.x=-60;gen(2600);
+  // 讓蜘蛛人開局站在市中心廣場旁一棟低矮建物的屋頂或直接面對摩天峽谷
+  const startBld = buildings.find(b => b.x > 10 && b.z < 10 && b.z > -80 && b.h < 55) || buildings[0];
+  const sx = startBld ? startBld.x : 0;
+  const sy = startBld ? startBld.h : 0;
+  const sz = startBld ? startBld.z + startBld.d * 0.35 : 10;
+
+  G = {
+    lv: lvIndex,
+    t: 0,
+    score: 0,
+    ringsGot: 0,
+    goal: L.goal,
+    combo: 0,
+    comboTimer: 0,
+    maxSpeed: 0,
+    swings: 0,
+    completed: false,
+    shake: 0
+  };
+
+  P = {
+    x: sx, y: sy, z: sz,
+    vx: 0, vy: 0, vz: 0,
+    yaw: 0,
+    pitch: 0,
+    roll: 0,
+    grounded: true,
+    onBuilding: startBld || null,
+    // 射絲擺盪狀態
+    swinging: false,
+    swingId: null,
+    anchor: null,        // { x, y, z, b }
+    ropeLen: 0,
+    webHand: 1,          // 1 右手, -1 左手
+    webShootT: 0,        // 射絲延伸動畫 0..1
+    // 屋頂飛躍狀態 (Web-Zip)
+    zipping: false,
+    zipPoint: null,
+    zipT: 0,
+    // 飛簷走壁狀態
+    wallRunning: false,
+    wallNormal: { x: 0, z: 0 },
+    wallBld: null,
+    // 動畫狀態
+    runCycle: 0,
+    flipT: 0,
+    crouchT: 0,
+    airTime: 0,
+    pointLaunchWindow: 0,
+    missWeb: null        // { x, y, z, t }
+  };
+
+  camYaw = 0;
+  camPitch = 0.16;
 }
-const CLOTH=['#e4512f','#f6b930','#1f8f8a','#d96b8f','#7a5aa6','#5f9e4a','#3f7fb5'];
-function gen(to){
-  while(genX<to){
-    const gap=80+Math.floor(R()*130),x=genX+gap,k=R();let b;
-    if(k<.34){const w=150+Math.floor(R()*50),h=230+Math.floor(R()*140);b={k:'spool',w,h,p0:-8,p1:w+8}}
-    else if(k<.72){const w=170+Math.floor(R()*9)*10,h=170+Math.floor(R()*170);b={k:'cloth',w,h,p0:-4,p1:w+4}}
-    else{const w=170+Math.floor(R()*40),h=190;b={k:'pin',w,h,rh:84,p0:w*.3,p1:w*.7}}
-    Object.assign(b,{id:bid++,x,y:GY-b.h,col:pick(CLOTH,R()),c2:pick(CLOTH,R()),pat:Math.floor(R()*4)});b.p0+=x;b.p1+=x;
-    if(b.c2===b.col)b.c2='#fff6e3';
-    blds.push(b);
-    const mx=x+b.w/2,q=R();
-    if(q<.08)items.push({x:mx,y:b.y-36,k:'heart'});
-    else if(q<.7){const n=b.k==='pin'?1:3;for(let i=0;i<n;i++)items.push({x:mx+(i-(n-1)/2)*40,y:b.y-36,k:'seq'})}
-    if(R()<.55)for(let i=-1;i<=1;i++)items.push({x:x-gap/2+i*42,y:225+Math.abs(i)*24,k:'seq'});
-    if(R()<.7)deco.push({x:genX+gap*(.3+R()*.4),k:R()<.6?'tree':'pin',v:Math.floor(R()*3)});
-    if(R()<.5)pils.push({x:x+30+R()*(b.w-60),y:GY-17,vx:0,vy:0,s:'idle',col:pick(CLOTH,R()),a:0});
-    genX=x+b.w;
+
+/* ---------- 提示訊息 ---------- */
+let toastTimer = 0, lastToast = '', toastAt = 0;
+function say(msg, ms = 3000) {
+  const now = performance.now();
+  if (msg === lastToast && now - toastAt < 4500) return;
+  lastToast = msg;
+  toastAt = now;
+  const el = $('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), ms);
+}
+
+/* ---------- 3D 射絲錨點搜尋 ---------- */
+function closestPointOnBuildingWall(b, px, py, pz) {
+  const minX = b.x - b.w * 0.5, maxX = b.x + b.w * 0.5;
+  const minZ = b.z - b.d * 0.5, maxZ = b.z + b.d * 0.5;
+  let cx = clamp(px, minX, maxX);
+  let cz = clamp(pz, minZ, maxZ);
+  // 若點在內部，推到最近的牆面
+  if (cx > minX && cx < maxX && cz > minZ && cz < maxZ) {
+    const dl = cx - minX, dr = maxX - cx, df = cz - minZ, db = maxZ - cz;
+    const m = Math.min(dl, dr, df, db);
+    if (m === dl) cx = minX;
+    else if (m === dr) cx = maxX;
+    else if (m === df) cz = minZ;
+    else cz = maxZ;
   }
+  const cy = clamp(py, 10, b.h - 1.5);
+  return { x: cx, y: cy, z: cz, b };
 }
 
-/* ---------- 動作 ---------- */
-function roofY(b,x){const m=b.x+b.w/2,h=b.w/2+10;return b.y+b.rh*(1-Math.sqrt(Math.max(0,1-((x-m)/h)**2)))}
-function anchor(tx,ty){
-  let best=null,bd=1e9;const ox=P.x,oy=P.y-10;
-  for(const b of blds){
-    const cx=clamp(tx,b.x+4,b.x+b.w-4);let cy=clamp(ty,b.y+3,GY-60);
-    if(b.k==='pin')cy=Math.max(cy,roofY(b,cx)+4);
-    const d=dist(tx,ty,cx,cy),o=dist(ox,oy,cx,cy);
-    if(d>200||o>RANGE||o<60||cy>oy+10||d>=bd)continue;
-    bd=d;best={x:cx,y:cy};
+function findAutoAnchor() {
+  const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+  const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
+  // 預判前方一點的位置
+  const lookAhead = 28 + clamp(Math.hypot(P.vx, P.vz) * 0.65, 0, 26);
+  const targetX = P.x + fx * lookAhead;
+  const targetZ = P.z + fz * lookAhead;
+  const targetY = P.y + 34;
+
+  let best = null, bestScore = 1e9;
+  for (const b of buildings) {
+    if (b.h < P.y + 6 && b.h < 22) continue;
+    const pt = closestPointOnBuildingWall(b, targetX, Math.min(b.h - 2, targetY), targetZ);
+    const dx = pt.x - P.x, dy = pt.y - (P.y + 1.4), dz = pt.z - P.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 11 || dist > WEB_RANGE) continue;
+    if (dy < 4) continue; // 錨點必須高於玩家才能擺盪
+
+    const hDist = Math.hypot(dx, dz) || 1;
+    const fwdDot = (dx * fx + dz * fz) / hDist;
+    if (fwdDot < 0.08) continue; // 必須在鏡頭前方
+
+    const side = Math.abs((dx * rx + dz * rz) / hDist);
+    // 偏好前方 25~65m、高度高出 18~52m 的大樓側面
+    const score = Math.abs(dist - 46) * 0.9 + (1 - fwdDot) * 58 + Math.abs(dy - 30) * 0.6 - side * 6;
+    if (score < bestScore) {
+      bestScore = score;
+      best = pt;
+    }
   }
   return best;
 }
-function swing(tx,ty,id){
-  if(mode!=='play'||P.an||P.pend)return;
-  P.sid=id;S.silk();
-  const a=anchor(tx,ty);
-  if(!a){const g=Math.atan2(ty-P.y,tx-P.x);P.miss={x:P.x+Math.cos(g)*260,y:P.y+Math.sin(g)*260,t:14};say('這裡黏不到，靠近房子一點再試！');return}
-  P.f=a.x>=P.x?1:-1;P.pend={...a,t:0};
-}
-function letGo(id){
-  if(P.sid!==id)return;P.sid=null;P.pend=null;
-  if(P.an){P.an=null;P.jumps=1;if(Math.hypot(P.vx,P.vy)>4){P.vx*=1.1;if(P.vy<2)P.vy-=2.5}}
-}
-function autoSwing(id){swing(P.x+P.f*250,P.y-290,id)}
-function jump(){
-  if(mode!=='play')return;
-  if(P.an){letGo(P.sid);P.vy=Math.min(P.vy,0)-5}
-  else if(P.gr){P.vy=-12.6;P.jumps=1;puff(P.x,P.y+28,4)}
-  else if(P.jumps<2){P.vy=-10.8;P.jumps=2;puff(P.x,P.y+18,5)}
-  else return;
-  P.gr=false;P.sq=-8;S.jump();
-}
-function near(max,front){
-  let b=null,s=1e9;
-  for(const m of mons){const d=dist(P.x,P.y,m.x,m.y)-m.r;if(d>max||m.x<cam.x-20||m.x>cam.x+W+20)continue;
-    const v=d+((m.x-P.x)*P.f<0?(front?1e3:160):0)+(m.wrap&&!front?400:0);if(v<s){s=v;b=m}}
-  return b;
-}
-function silk(t){
-  if(mode!=='play'||P.scd>0)return;
-  if(!t){t=near(640);if(!t||t.wrap){const p=pils.filter(p=>p.s==='idle'&&dist(p.x,p.y,P.x,P.y)<420).sort((a,b)=>dist(a.x,a.y,P.x,P.y)-dist(b.x,b.y,P.x,P.y))[0];if(p&&!P.held)t=p}}
-  P.scd=20;P.shoot=10;S.silk();
-  if(!t){shots.push({x:P.x,y:P.y-12,vx:P.f*18,life:20});return}
-  if(t.s&&P.held)return;
-  P.f=t.x>=P.x?1:-1;P.aim=Math.atan2(t.y-P.y+10,(t.x-P.x)*P.f);shots.push({x:P.x,y:P.y-12,t,life:80});
-}
-function whack(){
-  if(mode!=='play'||P.hcd>0)return;
-  P.hit=14;P.hcd=19;S.whack();
-  if(P.held){
-    const p=P.held,t=near(700,true);P.held=null;p.s='fly';p.y=P.y-44;p.x=P.x;p.life=90;
-    const a=t&&(t.x-P.x)*P.f>0?Math.atan2(t.y-p.y,t.x-p.x):-.25;
-    p.vx=t&&(t.x-P.x)*P.f>0?Math.cos(a)*17:P.f*15;p.vy=Math.sin(a)*17-(t?1:0);P.hit=8;P.thrown=true;
-  }else P.thrown=false;
+
+function attachSwing(pt, id) {
+  if (!pt) return false;
+  const dx = pt.x - P.x, dy = pt.y - (P.y + 1.4), dz = pt.z - P.z;
+  const d = Math.hypot(dx, dy, dz);
+  if (d < 6 || d > WEB_RANGE + 25) return false;
+
+  P.swinging = true;
+  P.zipping = false;
+  P.wallRunning = false;
+  P.grounded = false;
+  P.onBuilding = null;
+  P.swingId = id;
+  P.anchor = pt;
+  P.ropeLen = clamp(d, 10, WEB_RANGE);
+  P.webShootT = 0;
+
+  // 決定用左手還是右手射絲
+  const rx = Math.cos(P.yaw), rz = -Math.sin(P.yaw);
+  P.webHand = (dx * rx + dz * rz) >= 0 ? 1 : -1;
+
+  // 如果原本站在地面或屋頂，給一個起跳離地衝量
+  if (P.vy < 4 && P.y < pt.y - 8) P.vy += 5.5;
+  // 稍微給一個朝前的啟動速度
+  const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+  const fwdSpd = P.vx * fx + P.vz * fz;
+  if (fwdSpd < 14) {
+    P.vx += fx * 6.5;
+    P.vz += fz * 6.5;
+  }
+
+  G.swings++;
+  SFX.thwip();
+  spawnSparks(pt.x, pt.y, pt.z, 8, '#ffffff');
+  return true;
 }
 
-/* ---------- 效果 ---------- */
-function puff(x,y,n){for(let i=0;i<n;i++)parts.push({x,y,vx:(Math.random()-.5)*4,vy:-Math.random()*2,l:22,m:22,c:'#fff6e3',s:4+Math.random()*4,k:'dot'})}
-function snips(x,y,n,cols){for(let i=0;i<n;i++){const a=Math.random()*T2,s=2+Math.random()*5;parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-2,l:46,m:46,c:pick(cols,Math.random()),s:5+Math.random()*7,k:'cut',a})}}
-function word(x,y,t,c='#fff6e3'){parts.push({x,y,vx:0,vy:-1.1,l:52,m:52,c,t,k:'t'})}
-let tt=0,lastSay='',sayAt=0;
-function say(m,ms=3200){const n=performance.now();if(m===lastSay&&n-sayAt<6000)return;lastSay=m;sayAt=n;const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),ms)}
-const once=(k,m,ms)=>{if(!seen[k]){seen[k]=1;say(m,ms)}};
-function hud(){
-  $('hearts').innerHTML=[0,1,2,3,4].map(i=>`<svg class="${i<G.hearts?'':'off'}"><use href="#heart"/></svg>`).join('');
-  $('stars').textContent=G.stars;const n=LV[G.lv].goal,k=Math.min(n,G.kills);$('left').textContent=k+' / '+n;$('bar').style.width=k/n*100+'%';
+function startAutoSwing(id) {
+  if (mode !== 'play' || P.swinging) return;
+  const pt = findAutoAnchor();
+  if (!pt) {
+    const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+    P.missWeb = { x: P.x + fx * 35, y: P.y + 22, z: P.z + fz * 35, t: 0.2 };
+    SFX.thwip();
+    say('附近沒有夠高的大樓，往市中心方向試試！', 2200);
+    return;
+  }
+  attachSwing(pt, id);
 }
 
-/* ---------- 怪獸 ---------- */
-function spawn(){
-  const L=LV[G.lv],rest=L.goal-G.kills-mons.length;if(rest<=0)return;
-  if(L.boss&&G.kills>=L.goal-1){
-    G.boss=true;mons.push({k:'boss',x:cam.x+W+120,y:GY-70,r:70,hp:12,max:12,sp:1,col:'#d96b8f',t:0,ph:0,vy:0,wrap:0,fl:0,cd:0,kx:0,dir:-1});
-    say('毛線大王來了！先包住牠，再用抱枕丟牠！',4500);
-    for(let i=0;i<3;i++)pils.push({x:P.x+120+i*130,y:-40-i*60,vx:0,vy:0,s:'drop',col:CLOTH[i],a:0});return}
-  if(L.boss&&rest<=1)return;
-  G.n++;const k=G.n%5===0&&G.lv>0?'cush':Math.random()<.55?'yarn':'sock';
-  const m={k,x:cam.x+W+60+Math.random()*160,r:{yarn:23,sock:21,cush:36}[k],hp:k==='cush'?4:2,sp:(k==='sock'?1.15:k==='cush'?.65:.85)+G.lv*.12,col:pick(CLOTH,Math.random()),t:0,ph:Math.random()*6,wrap:0,fl:0,cd:0,kx:0,dir:-1};
-  m.y=GY-m.r;if(k==='sock')m.y=m.by=150+Math.random()*170;
-  else if(k==='yarn'&&Math.random()<.35){const b=blds.find(b=>b.x>cam.x+W+10&&b.k!=='pin');if(b){m.x=b.x+b.w/2;m.pl=[b.x+24,b.x+b.w-24];m.y=b.y-m.r}}
-  mons.push(m);
-}
-function hurt(m,d,kx){
-  if(m.dead)return;m.hp-=d;m.fl=8;if(m.k!=='boss')m.kx=kx*7;else m.kx=kx*2;S.hit();snips(m.x,m.y,5,[m.col,'#fff6e3']);
-  if(m.hp>0)return;
-  m.dead=true;S.ko();snips(m.x,m.y,m.k==='boss'?50:16,[m.col,'#f6b930','#fff6e3']);word(m.x,m.y-m.r,m.k==='boss'?'大王解開了！':'解開了！','#f6b930');
-  G.kills++;G.stars+=m.k==='boss'?20:m.k==='cush'?5:2;G.shake=m.k==='boss'?16:5;G.stop=m.k==='boss'?16:4;hud();
-  if(G.kills>=LV[G.lv].goal)G.over=80;
-}
-function ouch(dir){
-  if(P.inv>0||G.over)return;
-  G.hearts--;P.inv=100;P.vx=dir*5.500;P.vy=-6;P.gr=false;P.an=P.pend=null;P.sid=null;S.ouch();word(P.x,P.y-44,'哎呀！','#fff6e3');G.shake=6;
-  if(G.hearts<=0){G.fall++;G.hearts=5;P.inv=220;for(const m of mons)if(Math.abs(m.x-P.x)<600)m.wrap=170;say('沒關係，愛心補滿了，再來一次！',3600)}
-  hud();
+function startSwingAtPoint(pt, id) {
+  if (mode !== 'play') return;
+  if (P.swinging) releaseSwing(P.swingId);
+  const d = Math.hypot(pt.x - P.x, pt.y - (P.y + 1.4), pt.z - P.z);
+  if (d > WEB_RANGE + 15) {
+    say('這棟大樓太遠了，靠近一點再射絲！', 2000);
+    return;
+  }
+  // 如果點擊的點比自己低，改為射絲飛躍過去！
+  if (pt.y < P.y + 3) {
+    triggerZipTo(pt);
+    return;
+  }
+  attachSwing(pt, id);
 }
 
-/* ---------- 更新 ---------- */
-function stepP(){
-  const ax=keys.right-keys.left,pf=P.y+28,was=P.gr,pv=P.vy;
-  if(ax&&!P.an)P.f=ax;
-  if(P.pend&&(P.pend.t+=.34)>=1){
-    const a=P.an={x:P.pend.x,y:P.pend.y},d=dist(P.x,P.y-10,a.x,a.y)||1;P.pend=null;P.rope=d;
-    P.rt=Math.min(d,Math.max(150,GY-90-a.y));P.at=40;
-    P.vx+=(a.x-P.x)/d*5;P.vy+=(a.y-P.y+10)/d*5-(P.gr?3:0);if(P.gr){P.y-=4;P.gr=false}
-    S.stick();snips(a.x,a.y,4,['#fff6e3']);once('swing','抓緊！放開手就會飛出去！');
+function releaseSwing(id, withJump = false) {
+  if (!P.swinging) return;
+  if (id !== undefined && id !== null && P.swingId !== id) return;
+  P.swinging = false;
+  P.swingId = null;
+  P.anchor = null;
+
+  const hSpd = Math.hypot(P.vx, P.vz);
+  if (hSpd > 10 || withJump) {
+    const boost = withJump ? 1.24 : 1.15;
+    P.vx *= boost;
+    P.vz *= boost;
+    P.vy = Math.max(P.vy + (withJump ? 9.5 : 6.2), withJump ? 14 : 9.5);
+    P.flipT = 0.72; // 空中帥氣翻滾
+    SFX.release();
   }
-  P.glide=!P.an&&!P.gr&&P.vy>1&&P.jumps===2;
-  P.vy+=P.glide?GRAV*.42:GRAV;
-  if(P.an){P.vx+=ax*.28+(ax?0:sgn(P.vx)*.05);P.vx*=.9988;P.vy*=.9988}
-  else if(P.gr){if(ax)P.vx=clamp(P.vx+ax*.9,-4.8,4.8);else P.vx=Math.abs(P.vx)<.05?0:P.vx*.78}
-  else{if(ax&&(Math.abs(P.vx)<7||sgn(P.vx)!==ax))P.vx+=ax*.36;P.vx*=.996}
-  const sp=Math.hypot(P.vx,P.vy);if(sp>17){P.vx*=17/sp;P.vy*=17/sp}
-  P.x+=P.vx;P.y+=P.vy;
-  if(P.an){
-    const dx=P.x-P.an.x,dy=P.y-10-P.an.y,d=Math.hypot(dx,dy)||1;
-    if(d>P.rope){const nx=dx/d,ny=dy/d,v=P.vx*nx+P.vy*ny;P.x=P.an.x+nx*P.rope;P.y=P.an.y+ny*P.rope+10;if(v>0){P.vx-=v*nx;P.vy-=v*ny}}
-    P.rt=Math.max(140,P.rt-.4);P.rope=Math.max(P.rt,P.rope-12);
-  }
-  if(P.y<36){P.y=36;P.vy=Math.max(0,P.vy)}
-  if(P.x<-20){P.x=-20;P.vx=Math.max(0,P.vx)}
-  P.gr=false;const ft=P.y+28;
-  if(P.vy>=0){
-    if(ft>=GY){P.y=GY-28;P.vy=0;P.gr=true}
-    else if(!P.an)for(const b of blds)if(P.x>=b.p0&&P.x<=b.p1&&pf<=b.y+8&&ft>=b.y){P.y=b.y-28;P.vy=0;P.gr=true;break}
-  }
-  if(P.at>0)P.at--;
-  if(P.gr){P.jumps=0;P.run+=Math.abs(P.vx)*.09;if(!was&&pv>6){puff(P.x,P.y+28,5);P.sq=8}
-    if(P.an&&P.at<=0&&++P.gt>14){P.an=null;P.gt=0}}else P.gt=0;
-  if(!P.gr&&!P.an&&Math.abs(P.vx)>1.2&&!ax)P.f=sgn(P.vx);
-  P.sq*=.85;
-  for(const k of['inv','hcd','scd','shoot'])if(P[k]>0)P[k]--;
-  if(P.miss&&--P.miss.t<=0)P.miss=null;
-  if(P.hit>0&&--P.hit===9&&!P.thrown)for(const m of mons){
-    if((m.x-P.x)*P.f>-m.r&&Math.abs(m.x-P.x)<88+m.r&&Math.abs(m.y-P.y)<m.r+42)hurt(m,m.wrap?2:1,P.f);
-  }
-  // 圍巾
-  const s=P.scarf;s[0].x=P.x-P.f*7;s[0].y=P.y-3;
-  for(let i=1;i<s.length;i++){s[i].y+=1.1;s[i].x-=P.f*.5;s[i].y+=Math.sin(G.t*.2+i)*.5;const dx=s[i].x-s[i-1].x,dy=s[i].y-s[i-1].y,d=Math.hypot(dx,dy)||1;s[i].x=s[i-1].x+dx/d*4.600;s[i].y=s[i-1].y+dy/d*4.600}
-  items=items.filter(i=>{
-    if(dist(P.x,P.y,i.x,i.y)>38)return i.x>cam.x-600;
-    S.coin();if(i.k==='heart'&&G.hearts<5){G.hearts++;word(i.x,i.y,'愛心加一')}else{G.stars+=i.k==='heart'?3:1;parts.push({x:i.x,y:i.y,vx:0,vy:-1,l:18,m:18,c:'#f6b930',s:20,k:'ring'})}hud();return false});
 }
-function stepShots(){
-  shots=shots.filter(s=>{
-    if(--s.life<=0)return false;
-    if(!s.t){s.x+=s.vx;return true}
-    if(s.t.dead)return false;
-    const dx=s.t.x-s.x,dy=s.t.y-s.y,d=Math.hypot(dx,dy)||1;
-    if(d<(s.t.r||16)+12){
-      S.stick();
-      if(s.t.s){if(s.t.s==='idle'&&!P.held)s.t.s='pull'}
-      else{const m=s.t;m.wrap=m.k==='boss'?100:210;m.fl=5;snips(m.x,m.y,5,['#fff6e3']);word(m.x,m.y-m.r-8,'包住了！');once('wrap','包住了！快去打牠！')}
-      return false}
-    s.x+=dx/d*21;s.y+=dy/d*21;return true});
-}
-function stepPils(){
-  for(const p of pils){
-    if(p.s==='pull'){const dx=P.x-p.x,dy=P.y-40-p.y,d=Math.hypot(dx,dy);p.a+=.2;if(P.held&&P.held!==p){p.s='drop';continue}if(d<24){p.s='held';P.held=p;once('pil','拿到抱枕了！按「打」丟出去！')}else{p.x+=dx/d*16;p.y+=dy/d*16}}
-    else if(p.s==='held'){p.x=P.x;p.y=P.y-50;p.a=Math.sin(G.t*.15)*.08}
-    else if(p.s==='fly'){
-      p.x+=p.vx;p.y+=p.vy;p.vy+=.16;p.a+=.35;
-      for(const m of mons)if(dist(p.x,p.y,m.x,m.y)<m.r+20){hurt(m,3,sgn(p.vx));snips(p.x,p.y,8,[p.col,'#fff6e3']);p.s='drop';p.vx=-p.vx*.2;p.vy=-6;break}
-      if(p.y>GY-17||--p.life<0){p.s='drop'}
-    }else if(p.s==='drop'){p.vy+=.5;p.x+=p.vx;p.vx*=.95;p.y+=p.vy;if(p.y>=GY-17){p.y=GY-17;p.vy*=-.35;p.a=0;if(Math.abs(p.vy)<1.5){p.vy=p.vx=0;p.s='idle'}}}
-  }
-  pils=pils.filter(p=>p.s==='held'||p.x>cam.x-500);
-}
-function stepM(){
-  for(const m of mons){
-    m.t++;if(m.fl>0)m.fl--;if(m.cd>0)m.cd--;
-    m.x+=m.kx;m.kx*=.85;
-    const dx=P.x-m.x;
-    if(m.k==='boss'){
-      if(!m.wrap||m.y<GY-m.r){m.vy+=.42;m.y+=m.vy;if(!m.wrap)m.x+=m.dir*(m.y<GY-m.r-2?2.700:0);
-        if(m.y>=GY-m.r){if(m.vy>6){G.shake=8;puff(m.x-40,GY,5);puff(m.x+40,GY,5)}m.y=GY-m.r;m.vy=0;if(!m.wrap&&m.t%80===0){m.dir=sgn(dx)||1;m.vy=m.hp<6?-11.5:-9.5}}}
-    }else if(m.wrap){m.pl=null;if(m.k!=='sock'&&m.y<GY-m.r){m.vy=(m.vy||0)+.5;m.y=Math.min(GY-m.r,m.y+m.vy)}if(m.k==='sock'){m.by=Math.min(m.by+3,GY-m.r);m.y=m.by}}
-    else if(m.k==='sock'){m.x+=sgn(dx)*m.sp;m.by+=clamp(P.y-m.by,-.35,.35);m.by=Math.min(m.by,GY-80);m.y=m.by+Math.sin(m.t*.06+m.ph)*20;m.dir=sgn(dx)}
-    else if(m.pl){m.x+=m.dir*m.sp;if(m.x<m.pl[0])m.dir=1;if(m.x>m.pl[1])m.dir=-1}
-    else{m.dir=sgn(dx)||1;m.x+=m.dir*m.sp;if(m.y<GY-m.r){m.vy=(m.vy||0)+.5;m.y=Math.min(GY-m.r,m.y+m.vy)}}
-    if(m.wrap)m.wrap--;
-    if(!m.cd&&!m.dead&&Math.abs(m.x-P.x)<m.r+11&&Math.abs(m.y-P.y)<m.r+24){
-      if(P.vy>2&&P.y<m.y-m.r*.3){m.cd=22;P.vy=-10;P.jumps=1;hurt(m,1,0);word(m.x,m.y-m.r,'踩！')}
-      else if(Math.hypot(P.vx,P.vy)>9){m.cd=24;const f=sgn(P.vx)||1;hurt(m,2,f);P.vx*=.7;word(m.x,m.y-m.r,'飛撞！')}
-      else if(!m.wrap){m.cd=30;ouch(sgn(P.x-m.x)||1)}
+
+/* ---------- 屋頂鎖定飛躍 (Web-Zip) ---------- */
+function findBestZipTarget() {
+  const fx = -Math.sin(camYaw) * Math.cos(camPitch);
+  const fy = Math.sin(camPitch);
+  const fz = -Math.cos(camYaw) * Math.cos(camPitch);
+
+  let best = null, bestScore = 1e9;
+  for (const b of buildings) {
+    if (Math.abs(b.x - P.x) > ZIP_RANGE + 25 || Math.abs(b.z - P.z) > ZIP_RANGE + 25) continue;
+    for (const zp of b.zipPoints) {
+      const dx = zp.x - P.x, dy = zp.y - (P.y + 1.5), dz = zp.z - P.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < 12 || dist > ZIP_RANGE) continue;
+      const dot = (dx * fx + dy * fy + dz * fz) / dist;
+      if (dot < 0.78) continue; // 約 38 度視錐內
+      const score = (1 - dot) * 140 + dist * 0.45;
+      if (score < bestScore) {
+        bestScore = score;
+        best = zp;
+      }
     }
-    if(!m.pl&&m.k!=='boss'&&m.x<cam.x-160)m.x=cam.x-160;
-    if(m.x>cam.x+20&&m.x<cam.x+W-60)once('mon','怪獸來了！按「吐絲」包住，再按「打」！',4200);
   }
-  mons=mons.filter(m=>!m.dead&&(m.k==='boss'||m.x>cam.x-700));
-  if(G.cd>0)G.cd--;else if(mons.length<(G.boss?1:LV[G.lv].want)){spawn();G.cd=120}
+  return best;
 }
-function update(){
-  if(G.stop>0){G.stop--;stepFx();return}
-  G.t++;stepP();stepShots();stepPils();stepM();stepFx();
-  cam.x+=(P.x-W*.38+P.vx*14-cam.x)*.1;cam.x=Math.max(cam.x,-90);
-  gen(cam.x+W+1400);
-  while(blds[0]&&blds[0].x+blds[0].w<cam.x-900)blds.shift();
-  while(deco[0]&&deco[0].x<cam.x-900)deco.shift();
-  if(G.over&&--G.over===0)finish();
-}
-function stepFx(){if(G.shake>0)G.shake*=.88;parts=parts.filter(p=>{p.x+=p.vx;p.y+=p.vy;if(p.k==='cut'||p.k==='dot')p.vy+=.17;return--p.l>0})}
 
+function triggerZipTo(pt) {
+  if (!pt) return;
+  P.swinging = false;
+  P.swingId = null;
+  P.anchor = null;
+  P.wallRunning = false;
+  P.grounded = false;
+  P.onBuilding = null;
+  P.zipping = true;
+  P.zipPoint = { x: pt.x, y: pt.y + 0.2, z: pt.z, b: pt.b || null };
+  P.zipT = 0;
+  P.webShootT = 0;
+  SFX.zip();
+  spawnSparks(pt.x, pt.y, pt.z, 10, '#e8f6ff');
+}
+
+function webZip() {
+  if (mode !== 'play') return;
+  const target = zipTarget || findBestZipTarget();
+  if (!target) {
+    say('把準星對準前方大樓屋頂邊緣即可飛躍！', 2200);
+    return;
+  }
+  triggerZipTo(target);
+}
+
+/* ---------- 跳躍 / 飛簷蹬牆 / 屋頂彈射 ---------- */
+function jumpAction() {
+  if (mode !== 'play') return;
+
+  // 擺盪中按跳：帥氣彈射
+  if (P.swinging) {
+    releaseSwing(P.swingId, true);
+    SFX.jump();
+    return;
+  }
+
+  // 屋頂飛躍剛抵達時按跳：Point Launch 超高彈射
+  if (P.zipping || P.pointLaunchWindow > 0) {
+    P.zipping = false;
+    P.zipPoint = null;
+    P.pointLaunchWindow = 0;
+    P.grounded = false;
+    const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+    P.vx = fx * 30;
+    P.vz = fz * 30;
+    P.vy = 22;
+    P.flipT = 0.85;
+    SFX.zip();
+    say('屋頂彈射！', 1200);
+    return;
+  }
+
+  // 飛簷走壁蹬牆跳
+  if (P.wallRunning) {
+    P.wallRunning = false;
+    P.vx = P.wallNormal.x * 16 - Math.sin(camYaw) * 10;
+    P.vz = P.wallNormal.z * 16 - Math.cos(camYaw) * 10;
+    P.vy = 18;
+    P.flipT = 0.55;
+    SFX.jump();
+    return;
+  }
+
+  // 地面或屋頂起跳
+  if (P.grounded) {
+    P.grounded = false;
+    P.onBuilding = null;
+    P.vy = 15.8;
+    const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+    if (Math.hypot(input.moveX, input.moveZ) > 0.2) {
+      P.vx += fx * 4.5;
+      P.vz += fz * 4.5;
+    }
+    SFX.jump();
+    return;
+  }
+
+  // 空中快速自動射絲擺盪（超直覺）
+  startAutoSwing('space');
+}
+
+/* ---------- 粒子特效 ---------- */
+function spawnSparks(x, y, z, n, col = '#ffffff') {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * T2;
+    const e = (Math.random() - 0.3) * Math.PI;
+    const sp = 3 + Math.random() * 8;
+    particles.push({
+      x, y, z,
+      vx: Math.cos(a) * Math.cos(e) * sp,
+      vy: Math.sin(e) * sp + 2,
+      vz: Math.sin(a) * Math.cos(e) * sp,
+      life: 0.45 + Math.random() * 0.35,
+      maxLife: 0.8,
+      col,
+      size: 0.14 + Math.random() * 0.16
+    });
+  }
+}
+
+/* ---------- 3D 建築物碰撞解析 ---------- */
+function resolveBuildings(prevY) {
+  const R = 0.55; // 玩家碰撞半徑
+  let landed = false;
+  let wallHit = null;
+
+  for (const b of buildings) {
+    // 粗略距離剔除
+    const hw = b.w * 0.5 + R, hd = b.d * 0.5 + R;
+    if (Math.abs(P.x - b.x) > hw || Math.abs(P.z - b.z) > hd) continue;
+
+    // 檢查是否踩在主屋頂上
+    if (P.y <= b.h + 0.35 && prevY >= b.h - 1.2 && P.vy <= 0.5 && !P.swinging) {
+      P.y = b.h;
+      if (P.vy < -14) SFX.land(Math.abs(P.vy) / 24);
+      P.vy = 0;
+      P.grounded = true;
+      P.onBuilding = b;
+      P.wallRunning = false;
+      landed = true;
+      continue;
+    }
+
+    // 側面碰撞（建築主體）
+    if (P.y < b.h - 0.4) {
+      const dx = P.x - b.x, dz = P.z - b.z;
+      const penX = hw - Math.abs(dx);
+      const penZ = hd - Math.abs(dz);
+      let nx = 0, nz = 0;
+      if (penX < penZ) {
+        nx = dx >= 0 ? 1 : -1;
+        P.x = b.x + nx * hw;
+        if (P.vx * nx < 0) P.vx *= -0.15;
+      } else {
+        nz = dz >= 0 ? 1 : -1;
+        P.z = b.z + nz * hd;
+        if (P.vz * nz < 0) P.vz *= -0.15;
+      }
+      wallHit = { nx, nz, b };
+    }
+
+    // 檢查退縮上層 (Setback)
+    if (b.setback && P.y >= b.h - 0.5) {
+      const shw = b.setback.w * 0.5 + R, shd = b.setback.d * 0.5 + R;
+      if (Math.abs(P.x - b.x) < shw && Math.abs(P.z - b.z) < shd) {
+        if (P.y <= b.topH + 0.35 && prevY >= b.topH - 1.2 && P.vy <= 0.5 && !P.swinging) {
+          P.y = b.topH;
+          P.vy = 0;
+          P.grounded = true;
+          P.onBuilding = b;
+          P.wallRunning = false;
+          landed = true;
+        } else if (P.y < b.topH - 0.4) {
+          const dx = P.x - b.x, dz = P.z - b.z;
+          const penX = shw - Math.abs(dx), penZ = shd - Math.abs(dz);
+          if (penX < penZ) {
+            const nx = dx >= 0 ? 1 : -1;
+            P.x = b.x + nx * shw;
+            if (P.vx * nx < 0) P.vx = 0;
+          } else {
+            const nz = dz >= 0 ? 1 : -1;
+            P.z = b.z + nz * shd;
+            if (P.vz * nz < 0) P.vz = 0;
+          }
+        }
+      }
+    }
+  }
+
+  // 飛簷走壁判定：在空中貼著大樓牆面且有前進輸入時自動貼牆奔跑！
+  if (!landed && !P.swinging && !P.zipping && wallHit && (input.moveZ > 0.15 || Math.abs(input.moveX) > 0.2)) {
+    P.wallRunning = true;
+    P.wallNormal = { x: wallHit.nx, z: wallHit.nz };
+    P.wallBld = wallHit.b;
+  } else if (!wallHit) {
+    P.wallRunning = false;
+    P.wallBld = null;
+  }
+
+  // 地面碰撞
+  if (P.y <= 0) {
+    if (!P.grounded && P.vy < -14) {
+      SFX.land(Math.abs(P.vy) / 24);
+      G.shake = clamp(Math.abs(P.vy) / 26, 0.2, 0.8);
+      spawnSparks(P.x, 0.1, P.z, 8, '#cbd5e1');
+    }
+    P.y = 0;
+    P.vy = 0;
+    P.grounded = true;
+    P.onBuilding = null;
+    P.wallRunning = false;
+    landed = true;
+  }
+
+  if (!landed && P.grounded) {
+    // 離開屋頂邊緣
+    P.grounded = false;
+    P.onBuilding = null;
+  }
+}
+
+/* ---------- 每幀物理更新 (60Hz) ---------- */
+function stepPhysics() {
+  G.t += DT;
+  if (G.shake > 0) G.shake = Math.max(0, G.shake - DT * 2.8);
+  if (G.comboTimer > 0) {
+    G.comboTimer -= DT;
+    if (G.comboTimer <= 0) G.combo = 0;
+  }
+  if (P.flipT > 0) P.flipT = Math.max(0, P.flipT - DT);
+  if (P.pointLaunchWindow > 0) P.pointLaunchWindow = Math.max(0, P.pointLaunchWindow - DT);
+  if (P.missWeb) {
+    P.missWeb.t -= DT;
+    if (P.missWeb.t <= 0) P.missWeb = null;
+  }
+
+  const prevY = P.y;
+  const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+  const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
+  const wishX = fx * input.moveZ + rx * input.moveX;
+  const wishZ = fz * input.moveZ + rz * input.moveX;
+  const wishLen = Math.hypot(wishX, wishZ);
+  const nxWish = wishLen > 0.01 ? wishX / wishLen : 0;
+  const nzWish = wishLen > 0.01 ? wishZ / wishLen : 0;
+
+  if (P.zipping && P.zipPoint) {
+    // 雙手射絲飛躍至目標建物
+    P.webShootT = Math.min(1, P.webShootT + DT * 10);
+    P.zipT += DT;
+    const dx = P.zipPoint.x - P.x, dy = P.zipPoint.y - P.y, dz = P.zipPoint.z - P.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 2.2 || P.zipT > 2.2) {
+      P.x = P.zipPoint.x;
+      P.y = P.zipPoint.y;
+      P.z = P.zipPoint.z;
+      P.vx *= 0.25; P.vy = 0; P.vz *= 0.25;
+      P.zipping = false;
+      P.zipPoint = null;
+      P.grounded = true;
+      P.pointLaunchWindow = 0.45; // 抵達瞬間可按跳躍超級彈射
+      SFX.land(0.7);
+    } else {
+      const spd = 46;
+      P.vx = (dx / dist) * spd;
+      P.vy = (dy / dist) * spd + (dist > 8 ? 3.5 : 0);
+      P.vz = (dz / dist) * spd;
+      P.x += P.vx * DT;
+      P.y += P.vy * DT;
+      P.z += P.vz * DT;
+      P.yaw = Math.atan2(-dx, -dz);
+    }
+  } else if (P.swinging && P.anchor) {
+    // 3D 真實鐘擺射絲擺盪
+    P.webShootT = Math.min(1, P.webShootT + DT * 11);
+    P.vy -= GRAV * DT;
+
+    // 擺盪推進力（順著視角與搖桿方向加速）
+    const pump = wishLen > 0.1 ? 26 : 11;
+    const dirX = wishLen > 0.1 ? nxWish : fx;
+    const dirZ = wishLen > 0.1 ? nzWish : fz;
+    P.vx += dirX * pump * DT;
+    P.vz += dirZ * pump * DT;
+
+    // 若快貼地時自動微幅收絲，讓蜘蛛人貼著車頂優雅掠過！
+    if (P.y < 11 && P.ropeLen > 12) {
+      P.ropeLen = Math.max(11, P.ropeLen - 18 * DT);
+    }
+
+    P.x += P.vx * DT;
+    P.y += P.vy * DT;
+    P.z += P.vz * DT;
+
+    // 球面繩長約束
+    const ax = P.anchor.x, ay = P.anchor.y, az = P.anchor.z;
+    const rxv = P.x - ax, ryv = (P.y + 1.4) - ay, rzv = P.z - az;
+    const dist = Math.hypot(rxv, ryv, rzv) || 0.001;
+    if (dist > P.ropeLen) {
+      const nx = rxv / dist, ny = ryv / dist, nz = rzv / dist;
+      P.x = ax + nx * P.ropeLen;
+      P.y = ay + ny * P.ropeLen - 1.4;
+      P.z = az + nz * P.ropeLen;
+      const vRad = P.vx * nx + P.vy * ny + P.vz * nz;
+      if (vRad > 0) {
+        P.vx -= vRad * nx;
+        P.vy -= vRad * ny;
+        P.vz -= vRad * nz;
+      }
+      // 擺盪弧線微幅動能補償，保持爽快速度感
+      const hSpd = Math.hypot(P.vx, P.vz);
+      if (hSpd > 6 && hSpd < 44) {
+        P.vx *= 1.004;
+        P.vz *= 1.004;
+      }
+    }
+
+    // 限速
+    const spd = Math.hypot(P.vx, P.vy, P.vz);
+    if (spd > 52) {
+      const k = 52 / spd;
+      P.vx *= k; P.vy *= k; P.vz *= k;
+    }
+
+    // 角色朝向速度方向
+    if (Math.hypot(P.vx, P.vz) > 2) {
+      const targetYaw = Math.atan2(-P.vx, -P.vz);
+      P.yaw += angDiff(P.yaw, targetYaw) * 0.14;
+    }
+  } else if (P.wallRunning) {
+    // 沿著摩天大樓玻璃帷幕垂直/斜向奔跑！
+    P.vy = 16.5;
+    // 沿著牆面切線移動
+    const dotN = wishX * P.wallNormal.x + wishZ * P.wallNormal.z;
+    const tx = wishX - dotN * P.wallNormal.x;
+    const tz = wishZ - dotN * P.wallNormal.z;
+    P.vx = lerp(P.vx, tx * 14, 0.2);
+    P.vz = lerp(P.vz, tz * 14, 0.2);
+    P.x += P.vx * DT;
+    P.y += P.vy * DT;
+    P.z += P.vz * DT;
+    P.runCycle += DT * 16;
+    P.yaw = Math.atan2(P.wallNormal.x, P.wallNormal.z);
+
+    // 衝上屋頂邊緣自動翻上屋頂！
+    if (P.wallBld && P.y >= P.wallBld.h - 0.6) {
+      P.y = P.wallBld.h;
+      P.x -= P.wallNormal.x * 1.4;
+      P.z -= P.wallNormal.z * 1.4;
+      P.vy = 6.5;
+      P.wallRunning = false;
+      P.flipT = 0.4;
+      SFX.jump();
+    }
+  } else if (P.grounded) {
+    // 地面 / 屋頂奔跑
+    const maxRun = 15.5;
+    if (wishLen > 0.05) {
+      P.vx = lerp(P.vx, nxWish * maxRun, 0.18);
+      P.vz = lerp(P.vz, nzWish * maxRun, 0.18);
+      const targetYaw = Math.atan2(-nxWish, -nzWish);
+      P.yaw += angDiff(P.yaw, targetYaw) * 0.22;
+      P.runCycle += Math.hypot(P.vx, P.vz) * DT * 1.15;
+    } else {
+      P.vx *= 0.8;
+      P.vz *= 0.8;
+      if (Math.hypot(P.vx, P.vz) < 0.1) P.vx = P.vz = 0;
+    }
+    P.x += P.vx * DT;
+    P.z += P.vz * DT;
+    P.airTime = 0;
+  } else {
+    // 空中自由落體 / 滑翔微調
+    P.vy -= GRAV * DT;
+    P.vy = Math.max(P.vy, -46);
+    if (wishLen > 0.05) {
+      P.vx += nxWish * 14 * DT;
+      P.vz += nzWish * 14 * DT;
+      const targetYaw = Math.atan2(-P.vx, -P.vz);
+      P.yaw += angDiff(P.yaw, targetYaw) * 0.08;
+    }
+    P.vx *= 0.996;
+    P.vz *= 0.996;
+    P.x += P.vx * DT;
+    P.y += P.vy * DT;
+    P.z += P.vz * DT;
+    P.airTime += DT;
+  }
+
+  // 城市邊界柔和引導回市中心
+  if (Math.abs(P.x) > CITY_LIMIT) {
+    P.x = sgn(P.x) * CITY_LIMIT;
+    P.vx = -sgn(P.x) * Math.max(10, Math.abs(P.vx) * 0.6);
+  }
+  if (Math.abs(P.z) > CITY_LIMIT) {
+    P.z = sgn(P.z) * CITY_LIMIT;
+    P.vz = -sgn(P.z) * Math.max(10, Math.abs(P.vz) * 0.6);
+  }
+
+  resolveBuildings(prevY);
+
+  // 更新屋頂鎖定目標
+  zipTarget = P.zipping ? null : findBestZipTarget();
+
+  // 更新最高速度與風聲
+  const totalSpd = Math.hypot(P.vx, P.vy, P.vz);
+  if (totalSpd > G.maxSpeed) G.maxSpeed = totalSpd;
+  updateWindAudio(totalSpd, mode === 'play');
+
+  // 檢查高空光環收集
+  for (const r of rings) {
+    if (r.collected) continue;
+    const d = Math.hypot(P.x - r.x, (P.y + 0.9) - r.y, P.z - r.z);
+    if (d < 5.6) {
+      r.collected = true;
+      G.ringsGot++;
+      G.combo++;
+      G.comboTimer = 8.0;
+      const pts = 100 * G.combo;
+      G.score += pts;
+      SFX.ring(G.combo);
+      spawnSparks(r.x, r.y, r.z, 22, '#38bdf8');
+      // 穿過光環給予微幅加速快感
+      P.vx *= 1.12;
+      P.vz *= 1.12;
+      P.vy = Math.max(P.vy, 4);
+      if (G.combo >= 2) say(`空中連擊 x${G.combo}！+${pts}`, 1600);
+      if (!G.completed && G.ringsGot >= G.goal) {
+        G.completed = true;
+        SFX.complete();
+        bestScore[G.lv] = Math.max(bestScore[G.lv] || 0, G.score);
+        try { localStorage.setItem('spidey-best', JSON.stringify(bestScore)); } catch (e) {}
+        onMissionComplete();
+      }
+    }
+  }
+
+  // 更新街道車流
+  for (const c of cars) {
+    if (c.axis === 'x') {
+      c.x += c.dir * c.speed * DT;
+      if (Math.abs(c.x) > CITY_LIMIT) c.x = -c.dir * CITY_LIMIT;
+    } else {
+      c.z += c.dir * c.speed * DT;
+      if (Math.abs(c.z) > CITY_LIMIT) c.z = -c.dir * CITY_LIMIT;
+    }
+  }
+
+  // 更新粒子
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * DT;
+    p.y += p.vy * DT;
+    p.z += p.vz * DT;
+    p.vy -= 14 * DT;
+    p.life -= DT;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+}
+
+function stepAmbient() {
+  // 標題畫面背景依然讓車流與粒子運作
+  for (const c of cars) {
+    if (c.axis === 'x') {
+      c.x += c.dir * c.speed * DT;
+      if (Math.abs(c.x) > CITY_LIMIT) c.x = -c.dir * CITY_LIMIT;
+    } else {
+      c.z += c.dir * c.speed * DT;
+      if (Math.abs(c.z) > CITY_LIMIT) c.z = -c.dir * CITY_LIMIT;
+    }
+  }
+}
