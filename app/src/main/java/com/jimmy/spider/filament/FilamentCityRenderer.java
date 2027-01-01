@@ -59,7 +59,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Random;
 
 /**
@@ -163,6 +163,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     private Texture texRoofAlb, texRoofNrm, texStoreAlb, texHelipad;
     private final ArrayList<Texture> allTextures = new ArrayList<>();
     private final ArrayList<MaterialInstance> allMatInst = new ArrayList<>();
+    private final HashSet<Integer> meshEntities = new HashSet<>();
 
     // Shared procedural geometry
     private BuiltMesh meshBox, meshCyl, meshCone, meshRing, meshPlane, meshWaterPlane;
@@ -257,7 +258,10 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         this.world = world;
         this.sound = sound;
 
-        this.engine = Engine.create();
+        // 城市物件很多，預設的 handle 記憶體會用完而改走較慢的系統配置
+        Engine.Config cfg = new Engine.Config();
+        cfg.driverHandleArenaSizeMB = 16;
+        this.engine = new Engine.Builder().config(cfg).build();
         this.renderer = engine.createRenderer();
         this.scene = engine.createScene();
         this.view = engine.createView();
@@ -637,7 +641,6 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         };
         int[] carCaps = {24, 16, 20, 10, 10, 10};
         String[] wheelNames = {"Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"};
-        TransformManager tm = engine.getTransformManager();
 
         for (int t = 0; t < 6; t++) {
             ByteBuffer buf = readAssetDirect(carFiles[t]);
@@ -650,7 +653,9 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             pool.asset.releaseSourceData();
             allAssets.add(pool.asset);
             pool.wheelEntities = new int[carCaps[t]][4];
+            pool.wheelRestM = new float[carCaps[t]][4][16];
             pool.paintMis = new MaterialInstance[carCaps[t]][];
+            readLocalTransform(pool.asset.getRoot(), pool.rootRestM);
 
             for (int i = 0; i < carCaps[t]; i++) {
                 FilamentInstance inst = pool.instances[i];
@@ -663,6 +668,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
                         String nm = pool.asset.getName(ent);
                         if (wheelNames[w].equals(nm)) {
                             pool.wheelEntities[i][w] = ent;
+                            readLocalTransform(ent, pool.wheelRestM[i][w]);
                             break;
                         }
                     }
@@ -686,6 +692,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             pool.asset.releaseSourceData();
             allAssets.add(pool.asset);
             pool.animators = new Animator[pedCap];
+            readLocalTransform(pool.asset.getRoot(), pool.rootRestM);
             for (int i = 0; i < pedCap; i++) {
                 FilamentInstance inst = pool.instances[i];
                 scene.addEntities(inst.getEntities());
@@ -694,8 +701,6 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             }
             pedPools[p] = pool;
         }
-        // Suppress unused warnings
-        if (tm == null) throw new IllegalStateException();
     }
 
     private void loadStaticPropAssets() {
@@ -763,9 +768,8 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
 
     private void clearCityScene() {
         for (int ent : cityEntities) {
-            scene.removeEntity(ent);
-            engine.destroyEntity(ent);
-            EntityManager.get().destroy(ent);
+            destroyEntity(ent);
+            meshEntities.remove(ent);
         }
         cityEntities.clear();
         ringEntities.clear();
@@ -774,6 +778,12 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         cityMeshes.clear();
         for (MaterialInstance mi : buildingMatInsts) engine.destroyMaterialInstance(mi);
         buildingMatInsts.clear();
+    }
+
+    private void destroyEntity(int ent) {
+        scene.removeEntity(ent);
+        engine.destroyEntity(ent);
+        EntityManager.get().destroy(ent);
     }
 
     private void rebuildCityScene() {
@@ -1096,6 +1106,10 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         onPause();
         uiHelper.detach();
         clearCityScene();
+        // 材質還被物件使用時就銷毀會中止 App，所以先移除地面、蛛絲、直升機等常駐物件
+        for (int ent : meshEntities) destroyEntity(ent);
+        meshEntities.clear();
+        for (int ent : new int[]{sunEntity, policeLightRed, policeLightBlue, heroFillLight}) destroyEntity(ent);
         if (swapChain != null) { engine.destroySwapChain(swapChain); swapChain = null; }
         for (FilamentAsset a : allAssets) assetLoader.destroyAsset(a);
         allAssets.clear();
@@ -1522,6 +1536,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             .culling(true)
             .build(engine, ent);
         engine.getTransformManager().create(ent);
+        meshEntities.add(ent);
         return ent;
     }
 
@@ -1568,6 +1583,14 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         tm.setTransform(ti, tmpM);
     }
 
+    /** 讀取節點的原始區域矩陣；讀不到就用單位矩陣。 */
+    private void readLocalTransform(int ent, float[] out) {
+        Matrix.setIdentityM(out, 0);
+        TransformManager tm = engine.getTransformManager();
+        int ti = tm.getInstance(ent);
+        if (ti != 0) tm.getTransform(ti, out);
+    }
+
     private void hideEntity(int ent) {
         setTransformTRS(ent, 0f, -500f, 0f, 0f, 0.001f, 0.001f, 0.001f);
     }
@@ -1590,9 +1613,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
             Bitmap bmp = BitmapFactory.decodeStream(is, null, opts);
             if (bmp == null) return texWhite;
-            Texture tex = uploadBitmap(bmp, srgb);
-            bmp.recycle();
-            return tex;
+            return uploadBitmap(bmp, srgb);
         } catch (IOException e) {
             return texWhite;
         }
@@ -1604,11 +1625,11 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         Texture t = new Texture.Builder().width(2).height(2).levels(1)
             .sampler(Texture.Sampler.SAMPLER_2D).format(fmt).build(engine);
         TextureHelper.setBitmap(engine, t, 0, bmp);
-        bmp.recycle();
         allTextures.add(t);
         return t;
     }
 
+    /** 上傳由引擎的執行緒非同步完成，所以呼叫端不可以 recycle()，交給 GC 回收。 */
     private Texture uploadBitmap(Bitmap bmp, boolean srgb) {
         int levels = 1 + (int) (Math.log(Math.max(bmp.getWidth(), bmp.getHeight())) / Math.log(2.0));
         Texture t = new Texture.Builder()
@@ -1616,6 +1637,8 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             .levels(levels)
             .sampler(Texture.Sampler.SAMPLER_2D)
             .format(srgb ? Texture.InternalFormat.SRGB8_A8 : Texture.InternalFormat.RGBA8)
+            // generateMipmaps() 沒有 GEN_MIPMAPPABLE 會直接中止整個 App
+            .usage(Texture.Usage.DEFAULT | Texture.Usage.GEN_MIPMAPPABLE)
             .build(engine);
         TextureHelper.setBitmap(engine, t, 0, bmp);
         t.generateMipmaps(engine);
@@ -1647,9 +1670,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             p.setColor(0xFF1B1F27);
             c.drawRect(x + 52f, 66, x + 56f, h - 8, p);
         }
-        Texture t = uploadBitmap(bmp, true);
-        bmp.recycle();
-        return t;
+        return uploadBitmap(bmp, true);
     }
 
     private Texture createHelipadTexture() {
@@ -1667,9 +1688,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         c.drawRect(82f, 62f, 106f, 194f, p);
         c.drawRect(150f, 62f, 174f, 194f, p);
         c.drawRect(98f, 118f, 158f, 140f, p);
-        Texture t = uploadBitmap(bmp, true);
-        bmp.recycle();
-        return t;
+        return uploadBitmap(bmp, true);
     }
 
     private ByteBuffer readAssetDirect(String path) {
