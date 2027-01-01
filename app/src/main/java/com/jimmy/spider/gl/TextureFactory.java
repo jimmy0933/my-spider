@@ -32,6 +32,7 @@ public final class TextureFactory {
     public int roofTex, roofNormal;
     public int storefrontTex, storefrontEmi;
     public int helipadTex;
+    public int sedanTex, taxiTex, policeTex, busTex, busEmi, wheelTex;
     public int redWebTex, maskTex, chestTex, upperArmTex, blueSuitTex;
 
     private float maxAniso = 1f;
@@ -59,6 +60,7 @@ public final class TextureFactory {
         roofNormal = loadAsset(am, "textures/roof_nrm.jpg", true);
 
         makeStorefrontTextures();
+        makeVehicleTextures();
         helipadTex = makeHelipadTexture();
 
         Bitmap redBmp = drawRedWebBitmap();
@@ -138,6 +140,116 @@ public final class TextureFactory {
         storefrontEmi = upload(emi, true);
         alb.recycle();
         emi.recycle();
+    }
+
+    /** 6 種寫實車輛專用車身塗裝、深色車窗、計程車方格條紋、警車藍條、公車全景窗與鋁圈貼圖 */
+    private void makeVehicleTextures() {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        // 1. 通用現代轎車 / SUV 側面貼圖（白底方便 uBaseColor 染色 + 深色反光側窗 + 車門縫線與飾條）
+        sedanTex = makeCarSideTex(0xFFFFFFFF, 0, p);
+        // 2. 經典紐約黃色計程車（鮮黃底 + 黑白棋盤格側條 + 深色車窗）
+        taxiTex = makeCarSideTex(0xFFF6B814, 1, p);
+        // 3. 紐約 NYPD 警車（純白車身 + 寶藍雙色警條 + 深色車窗）
+        policeTex = makeCarSideTex(0xFFF0F4FA, 2, p);
+
+        // 4. NYC MTA 都會公車（白藍雙色車身 + 全景發光乘客窗 + 夜間車內燈光）
+        int bw = 512, bh = 256;
+        Bitmap busA = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        Bitmap busE = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        Canvas cba = new Canvas(busA), cbe = new Canvas(busE);
+        cba.drawColor(0xFFEDF2F7);
+        cbe.drawColor(Color.BLACK);
+        // 下半部經典 MTA 藍色條帶
+        p.setColor(0xFF1557B0);
+        cba.drawRect(0, bh * 0.62f, bw, bh * 0.80f, p);
+        p.setColor(0xFF1E293B);
+        cba.drawRect(0, bh * 0.80f, bw, bh, p);
+        // 全景乘客大車窗（7 扇）
+        for (int i = 0; i < 7; i++) {
+            float wx = 26 + i * 66, ww = 56, wy = bh * 0.16f, wh = bh * 0.38f;
+            p.setShader(new LinearGradient(wx, wy, wx, wy + wh, 0xFF1E324A, 0xFF0A121C, Shader.TileMode.CLAMP));
+            cba.drawRoundRect(wx, wy, wx + ww, wy + wh, 6, 6, p);
+            p.setShader(null);
+            // 夜間車廂溫暖室內光
+            p.setColor(0xFFFFE4A8);
+            cbe.drawRoundRect(wx + 3, wy + 3, wx + ww - 3, wy + wh - 6, 4, 4, p);
+        }
+        busTex = upload(busA, false);
+        busEmi = upload(busE, false);
+        busA.recycle();
+        busE.recycle();
+
+        // 5. 寫實五輻銀色鋁合金輪圈 + 黑色橡膠胎壁
+        Bitmap whl = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888);
+        Canvas cw = new Canvas(whl);
+        cw.drawColor(0xFF121418);
+        p.setColor(0xFF23272F);
+        cw.drawCircle(64, 64, 54, p);
+        p.setColor(0xFFCBD5E1);
+        cw.drawCircle(64, 64, 38, p);
+        p.setColor(0xFF1E242E);
+        cw.drawCircle(64, 64, 31, p);
+        p.setColor(0xFFE2E8F0);
+        p.setStrokeWidth(7);
+        for (int i = 0; i < 5; i++) {
+            double a = (i / 5.0) * Math.PI * 2.0;
+            cw.drawLine(64, 64, 64 + (float) Math.cos(a) * 34f, 64 + (float) Math.sin(a) * 34f, p);
+        }
+        cw.drawCircle(64, 64, 10, p);
+        wheelTex = upload(whl, false);
+        whl.recycle();
+    }
+
+    private int makeCarSideTex(int baseCol, int livery, Paint p) {
+        int w = 512, h = 256;
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        c.drawColor(baseCol);
+
+        // 下擺深色側裙與保桿陰影
+        p.setColor(0xFF1A1E26);
+        c.drawRect(0, h * 0.84f, w, h, p);
+
+        // 側窗深色反光玻璃（UV v=0 為車頂，v=1 為車底；側窗位於 y=0.14..0.46, x=0.22..0.78）
+        p.setShader(new LinearGradient(0, h * 0.12f, 0, h * 0.48f, 0xFF2A3E58, 0xFF0A1018, Shader.TileMode.CLAMP));
+        c.drawRoundRect(w * 0.21f, h * 0.14f, w * 0.77f, h * 0.46f, 14, 14, p);
+        p.setShader(null);
+        // B 柱分隔前後車窗
+        p.setColor(0xFF141820);
+        c.drawRect(w * 0.49f, h * 0.12f, w * 0.53f, h * 0.48f, p);
+        // 車門接縫線與銀色門把
+        p.setColor(0x44000000);
+        p.setStrokeWidth(2.5f);
+        c.drawLine(w * 0.51f, h * 0.46f, w * 0.51f, h * 0.84f, p);
+        c.drawLine(w * 0.26f, h * 0.46f, w * 0.26f, h * 0.84f, p);
+        c.drawLine(w * 0.74f, h * 0.46f, w * 0.74f, h * 0.84f, p);
+        p.setColor(0xFF94A3B8);
+        c.drawRoundRect(w * 0.40f, h * 0.54f, w * 0.46f, h * 0.58f, 3, 3, p);
+        c.drawRoundRect(w * 0.62f, h * 0.54f, w * 0.68f, h * 0.58f, 3, 3, p);
+
+        if (livery == 1) {
+            // 紐約計程車經典黑白方格條紋
+            float sy = h * 0.62f, sq = 14f;
+            for (int i = 0; i < 36; i++) {
+                p.setColor((i % 2 == 0) ? 0xFF111318 : 0xFFF8FAFC);
+                c.drawRect(i * sq, sy, (i + 1) * sq, sy + sq, p);
+                p.setColor((i % 2 == 1) ? 0xFF111318 : 0xFFF8FAFC);
+                c.drawRect(i * sq, sy + sq, (i + 1) * sq, sy + sq * 2, p);
+            }
+        } else if (livery == 2) {
+            // NYPD 經典寶藍色車身雙條紋與金色徽章點綴
+            p.setColor(0xFF1246A6);
+            c.drawRect(0, h * 0.56f, w, h * 0.74f, p);
+            p.setColor(0xFF38BDF8);
+            c.drawRect(0, h * 0.52f, w, h * 0.55f, p);
+            p.setColor(0xFFEAB308);
+            c.drawCircle(w * 0.60f, h * 0.65f, 12f, p);
+        }
+
+        int id = upload(bmp, false);
+        bmp.recycle();
+        return id;
     }
 
     private int makeHelipadTexture() {

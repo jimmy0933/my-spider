@@ -41,8 +41,8 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
     // 共用 3D 幾何模型
     private Mesh skyMesh, groundMesh, waterPlaneMesh;
     private Mesh unitBox, unitCyl, unitSphere, unitCone, ringMesh, webCylMesh, helipadMesh;
-    private Mesh carBodyMesh, carCabinMesh, carLightMesh;
-    private Mesh pedHeadMesh, pedTorsoMesh, pedLimbMesh;
+    private Mesh sedanMesh, suvMesh, busMesh, truckCabMesh, truckBoxMesh, wheelMesh, carLightMesh;
+    private Mesh pedHeadMesh, pedHairMesh, pedTorsoMesh, pedUpperArmMesh, pedUpperLegMesh, pedLowerLegMesh, pedShoeMesh;
     private Mesh treeTrunkMesh, treeLeafMesh;
 
     private static final class BuildingRender {
@@ -242,13 +242,47 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
         webCylMesh = Mesh.cylinder(0.052f, 0.036f, 1f, 8);
         helipadMesh = Mesh.plane(1f, 1f, 1f, 1f);
 
-        carBodyMesh = Mesh.box(2.05f, 0.72f, 4.45f);
-        carCabinMesh = Mesh.box(1.75f, 0.58f, 2.25f);
-        carLightMesh = Mesh.box(0.42f, 0.20f, 0.14f);
+        // 1. 流線型轎車 / 計程車 / 警車輪廓（含斜引擎蓋、前擋風玻璃、流線車頂、後窗與車尾）
+        sedanMesh = Mesh.extrudeCarProfile(new float[][]{
+            {-2.32f, 0.24f}, { 2.34f, 0.24f}, { 2.38f, 0.62f}, { 2.22f, 0.84f},
+            { 1.25f, 0.90f}, { 0.56f, 1.44f}, {-0.88f, 1.44f}, {-1.66f, 0.94f},
+            {-2.28f, 0.88f}, {-2.36f, 0.58f}
+        }, 1.94f);
 
-        pedHeadMesh = Mesh.sphere(0.125f, 10, 8);
-        pedTorsoMesh = Mesh.box(0.38f, 0.56f, 0.22f);
-        pedLimbMesh = Mesh.capsule(0.068f, 0.48f, 8);
+        // 2. 都會 SUV 休旅車輪廓（高車身、平直長車頂、斜尾門）
+        suvMesh = Mesh.extrudeCarProfile(new float[][]{
+            {-2.42f, 0.30f}, { 2.44f, 0.30f}, { 2.48f, 0.78f}, { 2.30f, 1.06f},
+            { 1.22f, 1.12f}, { 0.64f, 1.78f}, {-1.88f, 1.76f}, {-2.38f, 1.06f},
+            {-2.46f, 0.66f}
+        }, 2.06f);
+
+        // 3. NYC MTA 都會長公車輪廓（10.2m 車長、微傾大前擋風玻璃）
+        busMesh = Mesh.extrudeCarProfile(new float[][]{
+            {-5.10f, 0.38f}, { 5.05f, 0.38f}, { 5.15f, 1.20f}, { 4.86f, 3.05f},
+            {-4.95f, 3.05f}, {-5.12f, 2.70f}
+        }, 2.48f);
+
+        // 4. 物流貨車（獨立車頭 + 後貨櫃箱）
+        truckCabMesh = Mesh.extrudeCarProfile(new float[][]{
+            { 1.40f, 0.36f}, { 3.62f, 0.36f}, { 3.68f, 1.18f}, { 3.45f, 1.42f},
+            { 2.78f, 1.48f}, { 2.42f, 2.46f}, { 1.42f, 2.46f}
+        }, 2.24f);
+        truckBoxMesh = Mesh.box(2.38f, 2.55f, 5.15f);
+
+        // 輪胎（沿 X 軸橫置，側壁映射五輻銀色鋁圈貼圖）
+        wheelMesh = Mesh.cylinder(0.36f, 0.36f, 0.28f, 14);
+        carLightMesh = Mesh.box(0.42f, 0.18f, 0.14f);
+
+        // 精細街頭行人部件（雕塑人頭、髮型/帽冠、收腰軀幹、雙節彎曲腿部與鞋子）
+        pedHeadMesh = Mesh.sculptedHead(0.118f);
+        pedHairMesh = Mesh.sphere(0.128f, 12, 8);
+        pedTorsoMesh = Mesh.lathe(new float[][]{
+            {0.155f, 0.00f}, {0.148f, 0.14f}, {0.182f, 0.38f}, {0.195f, 0.50f}, {0.075f, 0.56f}
+        }, 14, 1.04f, 0.68f);
+        pedUpperArmMesh = Mesh.capsule(0.056f, 0.38f, 8);
+        pedUpperLegMesh = Mesh.capsule(0.072f, 0.30f, 8);
+        pedLowerLegMesh = Mesh.capsule(0.058f, 0.32f, 8);
+        pedShoeMesh = Mesh.box(0.11f, 0.08f, 0.24f);
 
         treeTrunkMesh = Mesh.cylinder(0.18f, 0.28f, 3.0f, 8);
         treeLeafMesh = Mesh.sphere(1.45f, 12, 8);
@@ -881,35 +915,131 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
     }
 
     private void renderCars(int lv) {
-        float headGlow = lv == 0 ? 0.6f : (lv == 1 ? 1.8f : 3.2f);
+        float headGlow = lv == 0 ? 0.65f : (lv == 1 ? 2.0f : 3.4f);
+        float busWinGlow = lv == 0 ? 0.15f : (lv == 1 ? 0.9f : 1.85f);
+
         for (CityWorld.Car c : world.cars) {
-            if (Math.abs(c.x - camX) > 190f || Math.abs(c.z - camZ) > 190f) continue;
+            if (Math.abs(c.x - camX) > 195f || Math.abs(c.z - camZ) > 195f) continue;
             float ry = c.axisX ? (c.dir > 0 ? 90f : -90f) : (c.dir > 0 ? 0f : 180f);
 
             Matrix.setIdentityM(modelM, 0);
-            Matrix.translateM(modelM, 0, c.x, 0.56f, c.z);
+            Matrix.translateM(modelM, 0, c.x, 0f, c.z);
             Matrix.rotateM(modelM, 0, ry, 0, 1, 0);
-            drawPbr(carBodyMesh, modelM, 0, 0, 0, c.r, c.g, c.b, 0.20f, 0.72f, 0, 0, 0, 0, true);
 
+            // 1. 地面柔和接觸陰影（讓車子緊貼柏油路面不漂浮）
+            float shW = (c.type == CityWorld.VEH_BUS) ? 2.55f : (c.type == CityWorld.VEH_TRUCK ? 2.42f : 2.08f);
+            float shL = c.length + 0.35f;
             System.arraycopy(modelM, 0, tmpM, 0, 16);
-            Matrix.translateM(tmpM, 0, 0, 0.62f, -0.18f);
-            drawPbr(carCabinMesh, tmpM, 0, 0, 0, 0.08f, 0.12f, 0.18f, 0.08f, 0.86f, 0, 0, 0, 0, false);
+            Matrix.translateM(tmpM, 0, 0, 0.03f, 0);
+            Matrix.scaleM(tmpM, 0, shW, 0.02f, shL);
+            drawPbr(unitBox, tmpM, 0, 0, 0, 0.04f, 0.045f, 0.055f, 0.95f, 0f, 0, 0, 0, 0, false);
 
-            if (c.isTaxi) {
+            // 2. 依車型繪製流線 3D 車身、水箱護罩、車頂燈與專屬塗裝
+            float wheelX = 0.96f, wheelZFront = 1.42f, wheelZRear = -1.42f, wheelSc = 1.0f;
+            float lightX = 0.68f, lightY = 0.64f, frontZ = 2.38f, rearZ = -2.35f;
+
+            if (c.type == CityWorld.VEH_BUS) {
+                // NYC MTA 都會公車
+                drawPbr(busMesh, modelM, tex.busTex, tex.busEmi, 0, 1, 1, 1, 0.24f, 0.45f, 0, 0, 0, busWinGlow, true);
+                // 屋頂空調機組
                 System.arraycopy(modelM, 0, tmpM, 0, 16);
-                Matrix.translateM(tmpM, 0, 0, 1.02f, -0.10f);
-                Matrix.scaleM(tmpM, 0, 0.65f, 0.22f, 0.30f);
-                drawPbr(unitBox, tmpM, 0, 0, 0, 1f, 0.86f, 0.2f, 0.2f, 0, 1f, 0.82f, 0.15f, 1.8f, false);
+                Matrix.translateM(tmpM, 0, 0, 3.16f, -0.4f);
+                Matrix.scaleM(tmpM, 0, 1.7f, 0.24f, 4.2f);
+                drawPbr(unitBox, tmpM, 0, 0, 0, 0.78f, 0.82f, 0.86f, 0.6f, 0.2f, 0, 0, 0, 0, false);
+                // 車頭發光橘黃色路線 LED 顯示幕
+                System.arraycopy(modelM, 0, tmpM, 0, 16);
+                Matrix.translateM(tmpM, 0, 0, 2.76f, 4.94f);
+                Matrix.scaleM(tmpM, 0, 1.65f, 0.28f, 0.12f);
+                drawPbr(unitBox, tmpM, 0, 0, 0, 1f, 0.68f, 0.12f, 0.2f, 0, 1f, 0.62f, 0.08f, 2.2f, false);
+                wheelX = 1.20f; wheelZFront = 3.25f; wheelZRear = -3.10f; wheelSc = 1.32f;
+                lightX = 0.92f; lightY = 0.88f; frontZ = 5.14f; rearZ = -5.10f;
+            } else if (c.type == CityWorld.VEH_TRUCK) {
+                // 物流貨車（流線車頭 + 後方大型貨櫃箱）
+                drawPbr(truckCabMesh, modelM, tex.sedanTex, 0, 0, 0.24f, 0.34f, 0.48f, 0.28f, 0.55f, 0, 0, 0, 0, true);
+                System.arraycopy(modelM, 0, tmpM, 0, 16);
+                Matrix.translateM(tmpM, 0, 0, 1.92f, -1.28f);
+                drawPbr(truckBoxMesh, tmpM, 0, 0, 0, 0.90f, 0.92f, 0.94f, 0.55f, 0.22f, 0, 0, 0, 0, true);
+                // 貨櫃頂端橘色示寬警示燈
+                for (float sx : new float[]{-0.95f, 0.95f}) {
+                    System.arraycopy(modelM, 0, tmpM, 0, 16);
+                    Matrix.translateM(tmpM, 0, sx, 3.22f, 1.26f);
+                    Matrix.scaleM(tmpM, 0, 0.18f, 0.14f, 0.14f);
+                    drawPbr(unitBox, tmpM, 0, 0, 0, 1f, 0.62f, 0.08f, 0.2f, 0, 1f, 0.58f, 0.05f, 2.0f, false);
+                }
+                wheelX = 1.12f; wheelZFront = 2.65f; wheelZRear = -2.45f; wheelSc = 1.24f;
+                lightX = 0.82f; lightY = 0.86f; frontZ = 3.68f; rearZ = -3.86f;
+            } else if (c.type == CityWorld.VEH_SUV) {
+                // 都會休旅車 SUV
+                drawPbr(suvMesh, modelM, tex.sedanTex, 0, 0, c.r, c.g, c.b, 0.18f, 0.72f, 0, 0, 0, 0, true);
+                // 車頂行李架
+                for (float sx : new float[]{-0.76f, 0.76f}) {
+                    System.arraycopy(modelM, 0, tmpM, 0, 16);
+                    Matrix.translateM(tmpM, 0, sx, 1.82f, -0.55f);
+                    Matrix.scaleM(tmpM, 0, 0.07f, 0.08f, 2.1f);
+                    drawPbr(unitBox, tmpM, 0, 0, 0, 0.18f, 0.20f, 0.24f, 0.3f, 0.8f, 0, 0, 0, 0, false);
+                }
+                wheelX = 1.00f; wheelZFront = 1.52f; wheelZRear = -1.52f; wheelSc = 1.14f;
+                lightX = 0.74f; lightY = 0.82f; frontZ = 2.48f; rearZ = -2.46f;
+            } else {
+                // 流線轎車 / NYC 黃色計程車 / NYPD 警車
+                int bodyTex = (c.type == CityWorld.VEH_TAXI) ? tex.taxiTex
+                            : (c.type == CityWorld.VEH_POLICE ? tex.policeTex : tex.sedanTex);
+                float cr = (c.type == CityWorld.VEH_SEDAN) ? c.r : 1f;
+                float cg = (c.type == CityWorld.VEH_SEDAN) ? c.g : 1f;
+                float cb = (c.type == CityWorld.VEH_SEDAN) ? c.b : 1f;
+                drawPbr(sedanMesh, modelM, bodyTex, 0, 0, cr, cg, cb, 0.16f, 0.74f, 0, 0, 0, 0, true);
+
+                if (c.type == CityWorld.VEH_TAXI) {
+                    // 計程車發光黃色頂燈
+                    System.arraycopy(modelM, 0, tmpM, 0, 16);
+                    Matrix.translateM(tmpM, 0, 0, 1.56f, -0.15f);
+                    Matrix.scaleM(tmpM, 0, 0.62f, 0.22f, 0.28f);
+                    drawPbr(unitBox, tmpM, 0, 0, 0, 1f, 0.86f, 0.2f, 0.2f, 0, 1f, 0.82f, 0.15f, 2.2f, false);
+                } else if (c.type == CityWorld.VEH_POLICE) {
+                    // NYPD 紅藍交替爆閃警燈（搭配 HDR Bloom 夜景超真實！）
+                    boolean redOn = Math.sin(c.sirenPhase) > 0.0;
+                    System.arraycopy(modelM, 0, tmpM, 0, 16);
+                    Matrix.translateM(tmpM, 0, -0.34f, 1.54f, -0.12f);
+                    Matrix.scaleM(tmpM, 0, 0.44f, 0.14f, 0.22f);
+                    drawPbr(unitBox, tmpM, 0, 0, 0, 1f, 0.12f, 0.12f, 0.15f, 0, 1f, 0.08f, 0.08f, redOn ? 4.2f : 0.3f, false);
+
+                    System.arraycopy(modelM, 0, tmpM, 0, 16);
+                    Matrix.translateM(tmpM, 0, 0.34f, 1.54f, -0.12f);
+                    Matrix.scaleM(tmpM, 0, 0.44f, 0.14f, 0.22f);
+                    drawPbr(unitBox, tmpM, 0, 0, 0, 0.12f, 0.45f, 1f, 0.15f, 0, 0.10f, 0.48f, 1f, redOn ? 0.3f : 4.2f, false);
+                }
             }
 
-            for (float sx : new float[]{-0.68f, 0.68f}) {
+            // 3. 車頭金屬水箱護罩
+            System.arraycopy(modelM, 0, tmpM, 0, 16);
+            Matrix.translateM(tmpM, 0, 0, lightY - 0.08f, frontZ + 0.01f);
+            Matrix.scaleM(tmpM, 0, lightX * 1.1f, 0.24f, 0.08f);
+            drawPbr(unitBox, tmpM, 0, 0, 0, 0.10f, 0.12f, 0.15f, 0.3f, 0.85f, 0, 0, 0, 0, false);
+
+            // 4. 雙前白頭燈 + 雙後紅尾燈
+            for (float sx : new float[]{-lightX, lightX}) {
                 System.arraycopy(modelM, 0, tmpM, 0, 16);
-                Matrix.translateM(tmpM, 0, sx, 0.02f, 2.24f);
+                Matrix.translateM(tmpM, 0, sx, lightY, frontZ);
                 drawPbr(carLightMesh, tmpM, 0, 0, 0, 1f, 0.97f, 0.84f, 0.2f, 0, 1f, 0.95f, 0.78f, headGlow, false);
 
                 System.arraycopy(modelM, 0, tmpM, 0, 16);
-                Matrix.translateM(tmpM, 0, sx, 0.04f, -2.24f);
-                drawPbr(carLightMesh, tmpM, 0, 0, 0, 1f, 0.12f, 0.10f, 0.2f, 0, 1f, 0.08f, 0.08f, headGlow * 0.9f, false);
+                Matrix.translateM(tmpM, 0, sx, lightY + 0.04f, rearZ);
+                drawPbr(carLightMesh, tmpM, 0, 0, 0, 1f, 0.12f, 0.10f, 0.2f, 0, 1f, 0.08f, 0.08f, headGlow * 0.95f, false);
+            }
+
+            // 5. 四顆立體滾動輪胎 + 銀色五輻鋁圈（鏡頭 110m 內繪製完整 4 輪）
+            if (Math.abs(c.x - camX) < 115f && Math.abs(c.z - camZ) < 115f) {
+                float wy = 0.36f * wheelSc;
+                for (float wx : new float[]{-wheelX, wheelX}) {
+                    for (float wz : new float[]{wheelZFront, wheelZRear}) {
+                        System.arraycopy(modelM, 0, tmpM, 0, 16);
+                        Matrix.translateM(tmpM, 0, wx, wy, wz);
+                        Matrix.rotateM(tmpM, 0, 90f, 0, 0, 1);
+                        Matrix.rotateM(tmpM, 0, c.wheelSpin, 0, 1, 0);
+                        Matrix.scaleM(tmpM, 0, wheelSc, wheelSc, wheelSc);
+                        drawPbr(wheelMesh, tmpM, tex.wheelTex, 0, 0, 1, 1, 1, 0.55f, 0.35f, 0, 0, 0, 0, false);
+                    }
+                }
             }
         }
     }
@@ -919,37 +1049,126 @@ public final class CityRenderer implements GLSurfaceView.Renderer {
             if (Math.abs(p.x - camX) > 105f || Math.abs(p.z - camZ) > 105f) continue;
             float yawDeg = (float) Math.toDegrees(Math.atan2(p.dirX, p.dirZ));
             float sc = p.height / 1.72f;
-            float swing = (float) Math.sin(p.walkPhase) * 28f;
-            float bob = Math.abs((float) Math.cos(p.walkPhase)) * 0.04f;
+            boolean paused = p.pauseTimer > 0f;
+            float stride = paused ? 0f : (float) Math.sin(p.walkPhase);
+            float lift = paused ? 0f : (float) Math.cos(p.walkPhase);
+            float bob = paused ? 0f : Math.abs(lift) * 0.038f;
 
             Matrix.setIdentityM(modelM, 0);
-            Matrix.translateM(modelM, 0, p.x, bob, p.z);
+            Matrix.translateM(modelM, 0, p.x, 0f, p.z);
             Matrix.rotateM(modelM, 0, yawDeg, 0, 1, 0);
             Matrix.scaleM(modelM, 0, sc, sc, sc);
 
+            // 1. 腳底柔和接地陰影
             System.arraycopy(modelM, 0, tmpM, 0, 16);
-            Matrix.translateM(tmpM, 0, 0, 1.06f, 0);
+            Matrix.translateM(tmpM, 0, 0, 0.02f, 0);
+            Matrix.scaleM(tmpM, 0, 0.42f, 0.02f, 0.42f);
+            drawPbr(unitCyl, tmpM, 0, 0, 0, 0.06f, 0.06f, 0.07f, 0.95f, 0, 0, 0, 0, 0, false);
+
+            // 身體主高度加上步行微幅起伏
+            Matrix.translateM(modelM, 0, 0, bob, 0);
+
+            // 2. 雕塑收腰軀幹（西裝 / 長大衣 / 連帽衣 / 夾克）
+            System.arraycopy(modelM, 0, tmpM, 0, 16);
+            Matrix.translateM(tmpM, 0, 0, 0.82f, 0);
+            Matrix.rotateM(tmpM, 0, -stride * 6f, 0, 1, 0); // 自然肩腰反向微扭轉
+            if (p.style == 1) Matrix.scaleM(tmpM, 0, 1.08f, 1.18f, 1.08f); // 長大衣更修長
             drawPbr(pedTorsoMesh, tmpM, 0, 0, 0, p.coatR, p.coatG, p.coatB, 0.82f, 0.05f, 0, 0, 0, 0, true);
 
-            System.arraycopy(modelM, 0, tmpM, 0, 16);
-            Matrix.translateM(tmpM, 0, 0, 1.52f, 0);
-            drawPbr(pedHeadMesh, tmpM, 0, 0, 0, p.skinR, p.skinG, p.skinB, 0.72f, 0.02f, 0, 0, 0, 0, true);
-
-            for (int side : new int[]{-1, 1}) {
+            // 若是商務西裝，胸前加一條白襯衫領口細節
+            if (p.style == 0) {
                 System.arraycopy(modelM, 0, tmpM, 0, 16);
-                Matrix.translateM(tmpM, 0, side * 0.25f, 1.28f, 0);
-                Matrix.rotateM(tmpM, 0, -side * swing * 0.8f, 1, 0, 0);
-                Matrix.translateM(tmpM, 0, 0, -0.26f, 0);
-                drawPbr(pedLimbMesh, tmpM, 0, 0, 0, p.coatR * 0.92f, p.coatG * 0.92f, p.coatB * 0.92f, 0.82f, 0.04f, 0, 0, 0, 0, true);
+                Matrix.translateM(tmpM, 0, 0, 1.24f, 0.13f);
+                Matrix.scaleM(tmpM, 0, 0.11f, 0.22f, 0.04f);
+                drawPbr(unitBox, tmpM, 0, 0, 0, 0.92f, 0.94f, 0.96f, 0.7f, 0.02f, 0, 0, 0, 0, false);
             }
 
-            for (int side : new int[]{-1, 1}) {
+            // 3. 雕塑人頭 + 頸部 + 髮型 / 帽子
+            System.arraycopy(modelM, 0, tmpM, 0, 16);
+            Matrix.translateM(tmpM, 0, 0, 1.40f, 0);
+            Matrix.scaleM(tmpM, 0, 0.055f, 0.10f, 0.055f);
+            drawPbr(unitCyl, tmpM, 0, 0, 0, p.skinR, p.skinG, p.skinB, 0.72f, 0.02f, 0, 0, 0, 0, false);
+
+            float headLook = paused ? (float) Math.sin(world.time * 2.2f + p.walkPhase) * 26f : 0f;
+            System.arraycopy(modelM, 0, tmpM, 0, 16);
+            Matrix.translateM(tmpM, 0, 0, 1.54f, 0);
+            Matrix.rotateM(tmpM, 0, headLook, 0, 1, 0);
+            drawPbr(pedHeadMesh, tmpM, 0, 0, 0, p.skinR, p.skinG, p.skinB, 0.72f, 0.02f, 0, 0, 0, 0, true);
+
+            // 髮型或都會棒球帽
+            System.arraycopy(modelM, 0, tmpM, 0, 16);
+            Matrix.translateM(tmpM, 0, 0, 1.59f, -0.02f);
+            Matrix.rotateM(tmpM, 0, headLook, 0, 1, 0);
+            if (p.accessory == 3) {
+                // 棒球帽 + 帽簷
+                Matrix.scaleM(tmpM, 0, 1.04f, 0.78f, 1.08f);
+                drawPbr(pedHairMesh, tmpM, 0, 0, 0, p.coatR * 0.8f, p.coatG * 0.8f, p.coatB * 0.9f, 0.8f, 0.05f, 0, 0, 0, 0, false);
                 System.arraycopy(modelM, 0, tmpM, 0, 16);
-                Matrix.translateM(tmpM, 0, side * 0.11f, 0.76f, 0);
-                Matrix.rotateM(tmpM, 0, side * swing, 1, 0, 0);
-                Matrix.translateM(tmpM, 0, 0, -0.36f, 0);
-                Matrix.scaleM(tmpM, 0, 1.1f, 1.28f, 1.1f);
-                drawPbr(pedLimbMesh, tmpM, 0, 0, 0, p.pantsR, p.pantsG, p.pantsB, 0.85f, 0.04f, 0, 0, 0, 0, true);
+                Matrix.translateM(tmpM, 0, 0, 1.58f, 0.11f);
+                Matrix.rotateM(tmpM, 0, headLook, 0, 1, 0);
+                Matrix.scaleM(tmpM, 0, 0.18f, 0.03f, 0.14f);
+                drawPbr(unitBox, tmpM, 0, 0, 0, p.coatR * 0.7f, p.coatG * 0.7f, p.coatB * 0.8f, 0.8f, 0.05f, 0, 0, 0, 0, false);
+            } else {
+                Matrix.scaleM(tmpM, 0, 1.00f, 0.85f, 1.04f);
+                drawPbr(pedHairMesh, tmpM, 0, 0, 0, p.hairR, p.hairG, p.hairB, 0.85f, 0.04f, 0, 0, 0, 0, false);
+            }
+
+            // 4. 配件：後背包 (accessory==1)
+            if (p.accessory == 1) {
+                System.arraycopy(modelM, 0, tmpM, 0, 16);
+                Matrix.translateM(tmpM, 0, 0, 1.12f, -0.18f);
+                Matrix.scaleM(tmpM, 0, 0.28f, 0.36f, 0.15f);
+                drawPbr(unitBox, tmpM, 0, 0, 0, 0.18f, 0.20f, 0.24f, 0.82f, 0.05f, 0, 0, 0, 0, false);
+            }
+
+            // 5. 雙臂擺動 + 膚色手掌 + 手提公事包/托特包 (accessory==2)
+            for (int side : new int[]{-1, 1}) {
+                float armAng = -side * stride * 26f;
+                System.arraycopy(modelM, 0, tmpM, 0, 16);
+                Matrix.translateM(tmpM, 0, side * 0.23f, 1.32f, 0);
+                Matrix.rotateM(tmpM, 0, armAng, 1, 0, 0);
+                Matrix.translateM(tmpM, 0, 0, -0.22f, 0);
+                drawPbr(pedUpperArmMesh, tmpM, 0, 0, 0, p.coatR * 0.92f, p.coatG * 0.92f, p.coatB * 0.92f, 0.82f, 0.04f, 0, 0, 0, 0, true);
+
+                // 手掌
+                Matrix.translateM(tmpM, 0, 0, -0.24f, 0);
+                Matrix.scaleM(tmpM, 0, 0.05f, 0.06f, 0.05f);
+                drawPbr(unitSphere, tmpM, 0, 0, 0, p.skinR, p.skinG, p.skinB, 0.72f, 0.02f, 0, 0, 0, 0, false);
+
+                // 右手提公事包或托特包
+                if (side == 1 && p.accessory == 2) {
+                    System.arraycopy(modelM, 0, tmpM, 0, 16);
+                    Matrix.translateM(tmpM, 0, 0.28f, 0.72f, (float) Math.sin(Math.toRadians(armAng)) * 0.35f);
+                    Matrix.scaleM(tmpM, 0, 0.09f, 0.28f, 0.36f);
+                    drawPbr(unitBox, tmpM, 0, 0, 0, 0.24f, 0.16f, 0.12f, 0.65f, 0.15f, 0, 0, 0, 0, false);
+                }
+            }
+
+            // 6. 雙節膝蓋彎曲腿部（大腿 + 自然屈膝小腿 + 鞋子，徹底告別僵硬直腿！）
+            for (int side : new int[]{-1, 1}) {
+                float hipAng = side * stride * 30f;
+                float kneeBend = paused ? 0f : Math.max(0f, -side * lift * 34f + 8f);
+
+                System.arraycopy(modelM, 0, tmpM, 0, 16);
+                Matrix.translateM(tmpM, 0, side * 0.105f, 0.82f, 0);
+                Matrix.rotateM(tmpM, 0, hipAng, 1, 0, 0);
+                // 大腿
+                float[] thighM = new float[16];
+                System.arraycopy(tmpM, 0, thighM, 0, 16);
+                Matrix.translateM(thighM, 0, 0, -0.20f, 0);
+                drawPbr(pedUpperLegMesh, thighM, 0, 0, 0, p.pantsR, p.pantsG, p.pantsB, 0.85f, 0.04f, 0, 0, 0, 0, true);
+
+                // 膝蓋關節往下接小腿（自然向後彎曲）
+                Matrix.translateM(tmpM, 0, 0, -0.40f, 0);
+                Matrix.rotateM(tmpM, 0, -kneeBend, 1, 0, 0);
+                float[] shinM = new float[16];
+                System.arraycopy(tmpM, 0, shinM, 0, 16);
+                Matrix.translateM(shinM, 0, 0, -0.20f, 0);
+                drawPbr(pedLowerLegMesh, shinM, 0, 0, 0, p.pantsR * 0.92f, p.pantsG * 0.92f, p.pantsB * 0.92f, 0.85f, 0.04f, 0, 0, 0, 0, true);
+
+                // 鞋子
+                Matrix.translateM(tmpM, 0, 0, -0.40f, 0.05f);
+                drawPbr(pedShoeMesh, tmpM, 0, 0, 0, 0.12f, 0.12f, 0.14f, 0.65f, 0.1f, 0, 0, 0, 0, false);
             }
         }
     }

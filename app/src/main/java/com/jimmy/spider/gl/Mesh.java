@@ -326,4 +326,61 @@ public final class Mesh {
         }
         return b.build();
     }
+
+    /**
+     * 依側面輪廓點 {z, y}（順時針，+Z 為車頭）沿 X 軸雙向擠出立體流線車身（含斜前擋風玻璃、引擎蓋、車頂與後窗）。
+     */
+    public static Mesh extrudeCarProfile(float[][] zyPts, float width) {
+        Builder b = new Builder();
+        int n = zyPts.length;
+        float hw = width * 0.5f;
+
+        float minZ = 1e9f, maxZ = -1e9f, minY = 1e9f, maxY = -1e9f;
+        for (float[] p : zyPts) {
+            if (p[0] < minZ) minZ = p[0];
+            if (p[0] > maxZ) maxZ = p[0];
+            if (p[1] < minY) minY = p[1];
+            if (p[1] > maxY) maxY = p[1];
+        }
+        float spanZ = Math.max(0.01f, maxZ - minZ);
+        float spanY = Math.max(0.01f, maxY - minY);
+
+        // 1. 左側面 (-hw) 與右側面 (+hw)
+        float cz = (minZ + maxZ) * 0.5f, cy = (minY + maxY) * 0.5f;
+        int cR = b.addVert(hw, cy, cz, 1, 0, 0, 0.5f, 0.5f);
+        int cL = b.addVert(-hw, cy, cz, -1, 0, 0, 0.5f, 0.5f);
+        int[] rIdx = new int[n], lIdx = new int[n];
+        for (int i = 0; i < n; i++) {
+            float z = zyPts[i][0], y = zyPts[i][1];
+            float u = (z - minZ) / spanZ;
+            float v = 1f - (y - minY) / spanY;
+            rIdx[i] = b.addVert(hw, y, z, 1, 0, 0, u, v);
+            lIdx[i] = b.addVert(-hw, y, z, -1, 0, 0, u, v);
+        }
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            b.addTri(cR, rIdx[i], rIdx[j]);
+            b.addTri(cL, lIdx[j], lIdx[i]);
+        }
+
+        // 2. 車頭、引擎蓋、前擋風玻璃、車頂、後窗、車尾與底盤包覆面
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            float z0 = zyPts[i][0], y0 = zyPts[i][1];
+            float z1 = zyPts[j][0], y1 = zyPts[j][1];
+            float dz = z1 - z0, dy = y1 - y0;
+            // 外法線（順時針輪廓在 Z-Y 平面上的外側）
+            float ny = dz, nz = -dy;
+            float nl = (float) Math.sqrt(ny * ny + nz * nz);
+            if (nl < 1e-5f) { ny = 1f; nz = 0f; } else { ny /= nl; nz /= nl; }
+            float v0 = 1f - (y0 - minY) / spanY;
+            float v1 = 1f - (y1 - minY) / spanY;
+            int a = b.addVert(-hw, y0, z0, 0, ny, nz, 0f, v0);
+            int c = b.addVert(hw, y0, z0, 0, ny, nz, 1f, v0);
+            int d = b.addVert(hw, y1, z1, 0, ny, nz, 1f, v1);
+            int e = b.addVert(-hw, y1, z1, 0, ny, nz, 0f, v1);
+            b.addQuad(a, c, d, e);
+        }
+        return b.build();
+    }
 }

@@ -43,12 +43,21 @@ public final class CityWorld {
         public boolean collected;
     }
 
+    public static final int VEH_SEDAN = 0;
+    public static final int VEH_TAXI  = 1;
+    public static final int VEH_SUV   = 2;
+    public static final int VEH_POLICE = 3;
+    public static final int VEH_BUS   = 4;
+    public static final int VEH_TRUCK = 5;
+
     public static final class Car {
+        public int type; // 0..5
         public boolean axisX;
         public float dir;
-        public float x, z, speed;
-        public boolean isTaxi;
+        public float x, z, speed, length;
         public float r, g, b;
+        public float wheelSpin;
+        public float sirenPhase;
     }
 
     public static final class Pedestrian {
@@ -56,12 +65,16 @@ public final class CityWorld {
         public float dirX, dirZ;
         public float speed;
         public float walkPhase;
+        public float pauseTimer;
         public float height;
         public float minCoord, maxCoord;
         public boolean alongX;
         public float coatR, coatG, coatB;
         public float pantsR, pantsG, pantsB;
         public float skinR, skinG, skinB;
+        public float hairR, hairG, hairB;
+        public int style;     // 0=商務西裝, 1=長大衣, 2=休閒連帽衣, 3=運動夾克
+        public int accessory; // 0=無, 1=後背包, 2=手提公事包/托特包, 3=棒球帽/毛帽
     }
 
     public static final class TreeProp {
@@ -295,45 +308,75 @@ public final class CityWorld {
             rings.add(r);
         }
 
-        // 64 輛街道寫實車流（含經典紐約黃色計程車與都會轎車）
-        float[][] carCols = {
-            {0.85f, 0.88f, 0.92f}, {0.12f, 0.15f, 0.20f}, {0.62f, 0.14f, 0.16f},
-            {0.16f, 0.30f, 0.46f}, {0.32f, 0.36f, 0.42f}, {0.95f, 0.72f, 0.12f}
+        // 72 輛多樣化寫實紐約車流（房車 / 黃色計程車 / SUV / NYPD 警車 / MTA 都會公車 / 物流貨車）
+        float[][] sedanCols = {
+            {0.88f, 0.90f, 0.94f}, {0.10f, 0.13f, 0.18f}, {0.68f, 0.11f, 0.14f},
+            {0.12f, 0.28f, 0.52f}, {0.34f, 0.38f, 0.44f}, {0.18f, 0.44f, 0.36f},
+            {0.58f, 0.56f, 0.52f}
         };
-        for (int i = 0; i < 64; i++) {
+        for (int i = 0; i < 72; i++) {
             Car c = new Car();
             c.axisX = (i % 2 == 0);
-            int laneIdx = R.nextInt(9) - 4;
-            c.dir = R.nextBoolean() ? 1f : -1f;
+            int laneIdx = (i / 2) % 9 - 4;
+            c.dir = ((i / 18) % 2 == 0) ? 1f : -1f;
             float roadCenter = laneIdx * BLOCK + BLOCK * 0.5f;
             float laneOff = c.dir * 3.5f;
-            float pos = (R.nextFloat() * 2f - 1f) * (CITY_LIMIT - 18f);
+            // 同車道均勻錯開間距，避免車輛重疊穿模
+            int slotInLane = (i / 36);
+            float basePos = -CITY_LIMIT + 40f + slotInLane * 145f + R.nextFloat() * 75f + (laneIdx * 23f);
+            float pos = ((basePos + CITY_LIMIT) % (CITY_LIMIT * 2f)) - CITY_LIMIT;
             c.x = c.axisX ? pos : roadCenter + laneOff;
             c.z = c.axisX ? roadCenter + laneOff : pos;
-            c.speed = 11f + R.nextFloat() * 9.5f;
-            c.isTaxi = (i % 4 == 0);
-            float[] col = c.isTaxi ? carCols[5] : carCols[R.nextInt(5)];
-            c.r = col[0]; c.g = col[1]; c.b = col[2];
+
+            int roll = i % 12;
+            if (roll == 0 || roll == 6) c.type = VEH_TAXI;
+            else if (roll == 1) c.type = VEH_POLICE;
+            else if (roll == 2) c.type = VEH_BUS;
+            else if (roll == 3) c.type = VEH_TRUCK;
+            else if (roll == 4 || roll == 8 || roll == 10) c.type = VEH_SUV;
+            else c.type = VEH_SEDAN;
+
+            if (c.type == VEH_TAXI) {
+                c.r = 0.96f; c.g = 0.72f; c.b = 0.08f; c.speed = 13.5f + R.nextFloat() * 5f; c.length = 4.6f;
+            } else if (c.type == VEH_POLICE) {
+                c.r = 0.92f; c.g = 0.94f; c.b = 0.98f; c.speed = 16.5f + R.nextFloat() * 4.5f; c.length = 4.8f;
+            } else if (c.type == VEH_BUS) {
+                c.r = 0.90f; c.g = 0.93f; c.b = 0.96f; c.speed = 9.5f + R.nextFloat() * 2.5f; c.length = 10.2f;
+            } else if (c.type == VEH_TRUCK) {
+                c.r = 0.86f; c.g = 0.88f; c.b = 0.90f; c.speed = 10.5f + R.nextFloat() * 3f; c.length = 7.4f;
+            } else if (c.type == VEH_SUV) {
+                float[] col = sedanCols[R.nextInt(sedanCols.length)];
+                c.r = col[0]; c.g = col[1]; c.b = col[2]; c.speed = 12.5f + R.nextFloat() * 5.5f; c.length = 4.9f;
+            } else {
+                float[] col = sedanCols[R.nextInt(sedanCols.length)];
+                c.r = col[0]; c.g = col[1]; c.b = col[2]; c.speed = 14.0f + R.nextFloat() * 6.5f; c.length = 4.5f;
+            }
+            c.sirenPhase = R.nextFloat() * T2;
             cars.add(c);
         }
 
-        // 96 位人行道漫步行人（在市中心各街區人行道上自然散步）
+        // 112 位多樣化都會街頭行人（西裝 / 長大衣 / 連帽衣 / 夾克 + 髮色 + 後背包 / 公事包 / 帽子）
         float[][] coats = {
-            {0.18f, 0.22f, 0.30f}, {0.52f, 0.18f, 0.20f}, {0.22f, 0.42f, 0.38f},
-            {0.72f, 0.58f, 0.42f}, {0.28f, 0.30f, 0.36f}, {0.16f, 0.32f, 0.56f},
-            {0.68f, 0.34f, 0.22f}, {0.82f, 0.80f, 0.76f}
+            {0.14f, 0.17f, 0.24f}, {0.56f, 0.15f, 0.18f}, {0.18f, 0.38f, 0.34f},
+            {0.70f, 0.56f, 0.40f}, {0.26f, 0.28f, 0.34f}, {0.14f, 0.28f, 0.52f},
+            {0.66f, 0.32f, 0.18f}, {0.82f, 0.80f, 0.76f}, {0.22f, 0.22f, 0.24f},
+            {0.34f, 0.46f, 0.28f}
         };
         float[][] skins = {
-            {0.88f, 0.72f, 0.60f}, {0.76f, 0.56f, 0.42f}, {0.52f, 0.36f, 0.26f}, {0.92f, 0.78f, 0.68f}
+            {0.89f, 0.73f, 0.61f}, {0.77f, 0.57f, 0.43f}, {0.50f, 0.34f, 0.24f}, {0.93f, 0.80f, 0.70f}
         };
-        for (int i = 0; i < 96; i++) {
+        float[][] hairs = {
+            {0.08f, 0.07f, 0.07f}, {0.26f, 0.16f, 0.10f}, {0.58f, 0.44f, 0.24f},
+            {0.42f, 0.42f, 0.44f}, {0.36f, 0.14f, 0.09f}
+        };
+        for (int i = 0; i < 112; i++) {
             int gx = R.nextInt(7) - 3;
             int gz = R.nextInt(7) - 3;
             float bx = gx * BLOCK, bz = gz * BLOCK;
             Pedestrian ped = new Pedestrian();
             ped.alongX = R.nextBoolean();
             float sideSign = R.nextBoolean() ? 1f : -1f;
-            float sidewalkOff = sideSign * (19.2f + R.nextFloat() * 1.4f);
+            float sidewalkOff = sideSign * (19.0f + R.nextFloat() * 1.6f);
             float dir = R.nextBoolean() ? 1f : -1f;
             if (ped.alongX) {
                 ped.minCoord = bx - 18.5f;
@@ -348,15 +391,20 @@ public final class CityWorld {
                 ped.z = ped.minCoord + R.nextFloat() * 37f;
                 ped.dirX = 0f; ped.dirZ = dir;
             }
-            ped.speed = 1.25f + R.nextFloat() * 0.75f;
+            ped.speed = 1.15f + R.nextFloat() * 0.85f;
             ped.walkPhase = R.nextFloat() * T2;
-            ped.height = 1.62f + R.nextFloat() * 0.20f;
+            ped.pauseTimer = 0f;
+            ped.height = 1.60f + R.nextFloat() * 0.24f;
             float[] ct = coats[R.nextInt(coats.length)];
             ped.coatR = ct[0]; ped.coatG = ct[1]; ped.coatB = ct[2];
-            float pShade = 0.14f + R.nextFloat() * 0.18f;
-            ped.pantsR = pShade; ped.pantsG = pShade + 0.02f; ped.pantsB = pShade + 0.08f;
+            float pShade = 0.12f + R.nextFloat() * 0.20f;
+            ped.pantsR = pShade; ped.pantsG = pShade + 0.02f; ped.pantsB = pShade + 0.09f;
             float[] sk = skins[R.nextInt(skins.length)];
             ped.skinR = sk[0]; ped.skinG = sk[1]; ped.skinB = sk[2];
+            float[] hr = hairs[R.nextInt(hairs.length)];
+            ped.hairR = hr[0]; ped.hairG = hr[1]; ped.hairB = hr[2];
+            ped.style = R.nextInt(4);
+            ped.accessory = R.nextInt(4);
             pedestrians.add(ped);
         }
     }
@@ -841,8 +889,10 @@ public final class CityWorld {
     }
 
     public void stepAmbient() {
-        // 更新街道車流
+        // 更新街道車流 + 輪胎滾動與警燈閃爍相位
         for (Car c : cars) {
+            c.wheelSpin += c.speed * DT * 145f;
+            c.sirenPhase += DT * 9.5f;
             if (c.axisX) {
                 c.x += c.dir * c.speed * DT;
                 if (Math.abs(c.x) > CITY_LIMIT) c.x = -c.dir * CITY_LIMIT;
@@ -851,17 +901,21 @@ public final class CityWorld {
                 if (Math.abs(c.z) > CITY_LIMIT) c.z = -c.dir * CITY_LIMIT;
             }
         }
-        // 更新人行道漫步行人（自然來回散步）
+        // 更新人行道漫步行人（自然走動＋偶爾在街角短暫駐足張望）
         for (Pedestrian ped : pedestrians) {
-            ped.walkPhase += ped.speed * DT * 4.4f;
+            if (ped.pauseTimer > 0f) {
+                ped.pauseTimer -= DT;
+                continue;
+            }
+            ped.walkPhase += ped.speed * DT * 4.6f;
             if (ped.alongX) {
                 ped.x += ped.dirX * ped.speed * DT;
-                if (ped.x < ped.minCoord) { ped.x = ped.minCoord; ped.dirX = 1f; }
-                else if (ped.x > ped.maxCoord) { ped.x = ped.maxCoord; ped.dirX = -1f; }
+                if (ped.x < ped.minCoord) { ped.x = ped.minCoord; ped.dirX = 1f; ped.pauseTimer = 0.7f; }
+                else if (ped.x > ped.maxCoord) { ped.x = ped.maxCoord; ped.dirX = -1f; ped.pauseTimer = 0.7f; }
             } else {
                 ped.z += ped.dirZ * ped.speed * DT;
-                if (ped.z < ped.minCoord) { ped.z = ped.minCoord; ped.dirZ = 1f; }
-                else if (ped.z > ped.maxCoord) { ped.z = ped.maxCoord; ped.dirZ = -1f; }
+                if (ped.z < ped.minCoord) { ped.z = ped.minCoord; ped.dirZ = 1f; ped.pauseTimer = 0.7f; }
+                else if (ped.z > ped.maxCoord) { ped.z = ped.maxCoord; ped.dirZ = -1f; ped.pauseTimer = 0.7f; }
             }
         }
         // 更新粒子
