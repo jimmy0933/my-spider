@@ -10,7 +10,7 @@ import java.util.Random;
 public final class CityWorld {
     public static final float DT = 1f / 60f;
     public static final float GRAV = 27.5f;
-    public static final float CITY_LIMIT = CityMap.HALF - 25f;
+    private static final float WATER_Y = -2.2f;
     public static final float WEB_RANGE = 122f;
     public static final float ZIP_RANGE = 98f;
     public static final float T2 = (float) (Math.PI * 2.0);
@@ -20,9 +20,9 @@ public final class CityWorld {
     public static final int MODE_PAUSE = 2;
     public static final int MODE_END = 3;
 
-    public static final String[] LV_NAME = {"中山晨光", "中山夕照", "林森夜色"};
-    public static final String[] LV_SUB  = {"ZHONGSHAN MORNING", "ZHONGSHAN SUNSET", "LINSEN NIGHT"};
-    private static final String[] LV_START = {"台北老爺大酒店", "台北晶華酒店", "台北大倉久和大飯店"};
+    public static final String[] LV_NAME = {"中山晨光", "大直夕照", "林森夜色"};
+    public static final String[] LV_SUB  = {"ZHONGSHAN MORNING", "DAZHI SUNSET", "LINSEN NIGHT"};
+    private static final String[] LV_START = {"台北老爺大酒店", "美麗華百樂園", "台北大倉久和大飯店"};
 
     public static final class HoloRing {
         public float x, y, z, rotY, pulse;
@@ -73,6 +73,9 @@ public final class CityWorld {
         void onSfxRing(int combo);
         void onSfxComplete();
     }
+
+    /** 台北 101 的真實位置（在中山區外，當遠景） */
+    public static final float T101_X = 3632f, T101_Z = 2558f;
 
     public final CityMap map;
     public final ArrayList<HoloRing> rings = new ArrayList<>();
@@ -139,6 +142,7 @@ public final class CityWorld {
     public float ringDist = -1f, ringAngle;
     public float titleYaw;
     private int tick;
+    private float edgeToast = -9f, waterToast = -9f;
     private final Random rnd = new Random(1040);
     private final float[] nearOut = new float[5];
 
@@ -149,8 +153,9 @@ public final class CityWorld {
         CityMap.Solid start = map.find(LV_START[this.level]);
         if (start == null) start = map.solids[0];
         // 從面向台北 101 那一側的屋頂角落出發
-        float fxT = 0.921f, fzT = 0.389f, best = -1e9f;
         px = (start.minX + start.maxX) * 0.5f; pz = (start.minZ + start.maxZ) * 0.5f;
+        float fxT = T101_X - px, fzT = T101_Z - pz, best = -1e9f, l = (float) Math.hypot(fxT, fzT);
+        fxT /= l; fzT /= l;
         for (float[] zp : start.zipPoints) {
             float d = zp[0] * fxT + zp[2] * fzT;
             if (d > best) { best = d; px = zp[0]; pz = zp[2]; }
@@ -173,6 +178,7 @@ public final class CityWorld {
         runCycle = 0f;
 
         time = 0f;
+        edgeToast = waterToast = -9f;
         score = 0;
         ringsGot = 0;
         combo = 0;
@@ -201,10 +207,9 @@ public final class CityWorld {
         cars.clear();
         pedestrians.clear();
         for (float[] q : map.rings) {
-            if (Math.hypot(q[0] - px, q[1] - pz) > 620f) continue;
             HoloRing r = new HoloRing();
             r.x = q[0]; r.z = q[1];
-            r.y = 17f + rnd.nextFloat() * 22f;
+            r.y = map.ground(q[0], q[1]) + 17f + rnd.nextFloat() * 22f;
             r.rotY = q[2] + (float) (Math.PI * 0.5);
             r.pulse = rnd.nextFloat() * T2;
             rings.add(r);
@@ -231,9 +236,14 @@ public final class CityWorld {
         }
     }
 
+    /** 每一步最多讓幾台車／幾個人重新出現；在河上或山上附近沒有路時才不會每格都白找 */
+    private int respawnCars, respawnPeds;
+
     private void spawnCar(Car c, float minDist) {
+        if (minDist > 0f && respawnCars-- <= 0) return;
         for (int t = 0; t < 80; t++) {
-            int i = rnd.nextInt(map.edges.length);
+            int i = map.randomEdge(px, pz, 250f, rnd);
+            if (i < 0) { if (minDist > 0f) return; i = rnd.nextInt(map.edges.length); }
             CityMap.Edge e = map.edges[i];
             if (e.kind == 1 && (c.type == VEH_BUS || c.type == VEH_TRUCK || rnd.nextFloat() < 0.6f)) continue;
             if (e.kind == 4 && c.type == VEH_SCOOTER) continue;      // 高架路禁行機車
@@ -314,9 +324,10 @@ public final class CityWorld {
     }
 
     private void spawnPed(Pedestrian p, float minDist) {
-        if (map.walks.length == 0) return;
+        if (map.walks.length == 0 || (minDist > 0f && respawnPeds-- <= 0)) return;
         for (int t = 0; t < 60; t++) {
-            int i = rnd.nextInt(map.walks.length);
+            int i = map.randomWalk(px, pz, 85f, rnd);
+            if (i < 0) { if (minDist > 0f) return; i = rnd.nextInt(map.walks.length); }
             float[] w = map.walks[i];
             float d = (float) Math.hypot(w[0] - px, w[1] - pz);
             if (t < 59 && (d < minDist || d > 85f)) continue;
@@ -346,7 +357,8 @@ public final class CityWorld {
         if (onBuilding != null) name = map.names[onBuilding.nameId];
         if (name.isEmpty()) {
             float best = 60f * 60f;
-            for (CityMap.Edge e : map.edges) {
+            for (int[] near : map.edgesNear(px, pz)) for (int id : near) {
+                CityMap.Edge e = map.edges[id];
                 if (e.nameId == 0) continue;
                 float ax = map.nx[e.a], az = map.nz[e.a], ex = map.nx[e.b] - ax, ez = map.nz[e.b] - az;
                 float t = clamp(((px - ax) * ex + (pz - az) * ez) / Math.max(0.01f, e.len * e.len), 0f, 1f);
@@ -399,7 +411,7 @@ public final class CityWorld {
             if (p != null && !map.blocked(px, py + 1.4f, pz, p[0], p[1], p[2])) { best = p; break; }
         }
         if (best == null) {
-            if (py > 75f) {
+            if (py - map.ground(px, pz) > 75f) {
                 hasMissWeb = true;
                 missX = px + fx * 35f; missY = py + 22f; missZ = pz + fz * 35f; missT = 0.2f;
                 if (listener != null) {
@@ -627,7 +639,7 @@ public final class CityWorld {
             vx += dX * pump * DT;
             vz += dZ * pump * DT;
 
-            if (py < 11f && ropeLen > 12f) ropeLen = Math.max(11f, ropeLen - 18f * DT);
+            if (py - map.ground(px, pz) < 11f && ropeLen > 12f) ropeLen = Math.max(11f, ropeLen - 18f * DT);
             px += vx * DT; py += vy * DT; pz += vz * DT;
 
             float rxv = px - ancX, ryv = (py + 1.4f) - ancY, rzv = pz - ancZ;
@@ -692,8 +704,12 @@ public final class CityWorld {
 
         turnRate = lerp(turnRate, clamp(angDiff(prevYaw, yaw) * 18f, -1f, 1f), 0.18f);
 
-        if (Math.abs(px) > CITY_LIMIT) { px = Math.signum(px) * CITY_LIMIT; vx = -Math.signum(px) * Math.max(10f, Math.abs(vx) * 0.6f); }
-        if (Math.abs(pz) > CITY_LIMIT) { pz = Math.signum(pz) * CITY_LIMIT; vz = -Math.signum(pz) * Math.max(10f, Math.abs(vz) * 0.6f); }
+        if (map.zone(px, pz) == CityMap.OUTSIDE && map.zone(prevX, prevZ) != CityMap.OUTSIDE) {   // 中山區邊界：彈回來
+            px = prevX; pz = prevZ;
+            vx = -vx * 0.6f; vz = -vz * 0.6f;
+            zipping = false;
+            if (listener != null && time - edgeToast > 4f) { edgeToast = time; listener.onToast("這裡是中山區的邊界，往回走吧！", 1800); }
+        }
 
         resolveBuildings(prevX, prevY, prevZ);
         tick++;
@@ -778,7 +794,8 @@ public final class CityWorld {
             if (!moved) break;
         }
         // 3. 夾在相連的建築之間：退回上一個位置；真的卡在裡面就放到屋頂上
-        if (hitB != null && insideAny()) {
+        float sx = px - prevX, sz = pz - prevZ;
+        if (hitB != null && (insideAny() || sx * sx + sz * sz > 9f)) {
             px = prevX; pz = prevZ; vx *= 0.3f; vz *= 0.3f;
             CityMap.Solid top = null;
             c = map.query(px, pz, px, pz);
@@ -800,15 +817,25 @@ public final class CityWorld {
             wallBld = null;
         }
 
-        if (py <= 0f) {
-            if (!grounded && vy < -10f) {
-                float imp = clamp(-vy / 22f, 0.35f, 1.0f);
-                landSquash = imp;
-                shake = clamp(imp * 0.7f, 0.15f, 0.75f);
-                if (listener != null) listener.onSfxLand(imp);
-                spawnSparks(px, 0.1f, pz, 8, 0.8f, 0.85f, 0.9f);
+        if (map.zone(px, pz) == CityMap.WATER) {
+            if (py <= WATER_Y + 0.5f) {                     // 掉進基隆河：水花一濺彈回空中
+                py = WATER_Y + 0.5f; vy = 24f; wallRunning = false; landed = false; grounded = false; onBuilding = null;
+                flipT = 0.72f;
+                spawnSparks(px, py, pz, 18, 0.55f, 0.8f, 0.95f);
+                if (listener != null) { listener.onSfxLand(0.8f); if (time - waterToast > 6f) { waterToast = time; listener.onToast("撲通！快射蜘蛛絲飛過基隆河！", 1600); } }
             }
-            py = 0f; vy = 0f; grounded = true; onBuilding = null; wallRunning = false; landed = true;
+        } else {
+            float floorY = map.ground(px, pz);
+            if (py <= floorY + (grounded && vy <= 0f && onBuilding == null ? 0.45f : 0f)) {   // 下坡時貼著地面走
+                if (!grounded && vy < -10f) {
+                    float imp = clamp(-vy / 22f, 0.35f, 1.0f);
+                    landSquash = imp;
+                    shake = clamp(imp * 0.7f, 0.15f, 0.75f);
+                    if (listener != null) listener.onSfxLand(imp);
+                    spawnSparks(px, floorY + 0.1f, pz, 8, 0.8f, 0.85f, 0.9f);
+                }
+                py = floorY; vy = 0f; grounded = true; onBuilding = null; wallRunning = false; landed = true;
+            }
         }
         if (!landed && grounded) { grounded = false; onBuilding = null; }
     }
@@ -831,6 +858,7 @@ public final class CityWorld {
     }
 
     public void stepAmbient() {
+        respawnCars = 2; respawnPeds = 3;
         for (Car c : cars) stepCar(c);
         for (Pedestrian p : pedestrians) stepPed(p);
         // 更新粒子

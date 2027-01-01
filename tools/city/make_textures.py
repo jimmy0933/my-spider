@@ -1,4 +1,4 @@
-"""產生台北風格外牆、騎樓店面與直式招牌貼圖。用法: python3 make_textures.py <assets/textures>
+"""產生台北風格外牆與騎樓店面貼圖。用法: python3 make_textures.py <assets/textures>
 每張外牆 = 4 個開間 x 4 層樓；alpha = 玻璃/發光遮罩（夜晚會亮燈）。"""
 import sys, random
 import numpy as np
@@ -107,7 +107,7 @@ for j in range(4): t.rect(0, j * C + 240, S, 8, (200, 196, 188), 150)
 for k in (180, 690): t.rect(k, 0, 14, S, (186, 188, 184), 230)
 t.save('tw_blank', .7)
 # 6 騎樓店面：整張高度 = 一層樓 (4m)，寬 16m = 4 間店
-t = T((206, 200, 190), 9); names = [('好鄰居便利店', (28, 128, 76), 'W'), ('阿嬤牛肉麵', (176, 34, 30), 'Y'), ('中山藥局', (30, 92, 168), 'W'), ('鐵門', None, None)]
+t = T((206, 200, 190), 9); names = [('店', (92, 88, 82), 'W'), ('店', (104, 82, 66), 'Y'), ('店', (74, 84, 92), 'W'), ('鐵門', None, None)]   # 店名由 signs.py 另外放上去
 for i, (nm, col, tx) in enumerate(names):
     x = i * C; t.rect(x, 0, C, S, (150, 144, 136), 60)
     if col:
@@ -116,24 +116,10 @@ for i, (nm, col, tx) in enumerate(names):
             yy = 430 + k * 84; t.rect(x + 28, yy, 200, 8, (120, 104, 84), 110, 90)
             for q in range(9): hh = t.r.randint(34, 62); t.rect(x + 32 + q * 22, yy - hh, 17, hh, t.r.choice([(206, 64, 54), (238, 196, 70), (70, 130, 84), (64, 104, 168), (240, 236, 226), (222, 132, 60)]), 100, 150)
         t.rect(x + 20, 300, 7, 640, (190, 194, 196), 200); t.rect(x + 124, 300, 8, 640, (190, 194, 196), 200); t.rect(x + 229, 300, 7, 640, (190, 194, 196), 200)
-        t.rect(x + 6, 60, 244, 200, col, 235, 210); f = font(244 // len(nm) - 2)
-        fc = (255, 255, 255) if tx == 'W' else (255, 226, 90)
-        im = Image.new('L', (244, 64), 0); d = ImageDraw.Draw(im); b = d.textbbox((0, 0), nm, font=f); d.text((122 - (b[0] + b[2]) / 2, 32 - (b[1] + b[3]) / 2), nm, font=f, fill=255); im = im.resize((244, 190))
-        t.a.paste(fc, (x + 6, 65), im)
+        t.rect(x + 6, 60, 244, 200, col, 235, 210)
     else:
         t.rect(x + 14, 200, 228, 760, (168, 172, 174), 110)
         for k in range(0, 760, 26): t.rect(x + 14, 200 + k, 228, 5, (132, 136, 138), 60)
         t.rect(x + 40, 560, 90, 120, (236, 232, 222), 130)
     t.rect(x, 940, C, 84, (122, 116, 108), 120); t.rect(x - 9 if i else 0, 0, 22, S, (196, 188, 176), 245)
 t.save('tw_shop', .6)
-# 直式招牌 8x3
-L = ['牛肉麵', '珍珠奶茶', '中山藥局', '牙醫診所', '眼鏡行', '機車行', '便當', '文理補習班', '豆漿大王', '滷肉飯', '美髮沙龍', '停車場', '水果行', '五金行', '大書局', '小火鍋',
-     '鍋貼水餃', '鐘錶', '中藥房', '自助洗衣', '熱炒海鮮', '大旅社', '芒果冰', '麵包坊']
-P = [((196, 28, 32), (255, 255, 255)), ((250, 250, 244), (200, 24, 30)), ((16, 92, 60), (255, 255, 255)), ((26, 74, 150), (255, 255, 255)), ((248, 204, 50), (190, 20, 24)), ((250, 250, 244), (20, 70, 150)), ((232, 112, 28), (255, 255, 255)), ((90, 40, 110), (255, 236, 120))]
-A = Image.new('RGB', (1024, 1536)); d = ImageDraw.Draw(A)
-for k, s in enumerate(L):
-    x, y = k % 8 * 128, k // 8 * 512; bg, fg = P[(k * 5 + k // 8) % 8]; d.rectangle((x, y, x + 127, y + 511), fill=bg); d.rectangle((x + 5, y + 5, x + 122, y + 506), outline=fg, width=4)
-    st = 480 / len(s); z = int(min(104, st * .96)); f = font(z)
-    for q, ch in enumerate(s):
-        b = d.textbbox((0, 0), ch, font=f); d.text((x + 64 - (b[0] + b[2]) / 2, y + 16 + st * (q + .5) - (b[1] + b[3]) / 2), ch, font=f, fill=fg, stroke_width=2, stroke_fill=fg)
-A.save(f'{OUT}/tw_signs.png', optimize=True)

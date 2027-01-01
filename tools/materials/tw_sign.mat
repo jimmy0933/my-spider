@@ -1,2 +1,5 @@
-material { name : tw_sign, shadingModel : lit, requires : [ uv0, tangents ], parameters : [ { type : sampler2d, name : albedoMap }, { type : float, name : glow } ] }
-fragment { void material(inout MaterialInputs m) { prepareMaterial(m); vec3 t = texture(materialParams_albedoMap, getUV0()).rgb; m.baseColor.rgb = t * 0.9; m.roughness = 0.45; m.metallic = 0.0; m.emissive = vec4(t * materialParams.glow, 0.0); } }
+// 招牌：底色用頂點顏色，文字遮罩來自單色字型圖集，頂點 alpha 決定字的顏色（白、黃、紅、深藍）
+material { name : tw_sign, shadingModel : lit, flipUV : false, requires : [ uv0, color, tangents ], parameters : [ { type : sampler2d, name : glyphMap }, { type : float, name : glow } ] }
+fragment { void material(inout MaterialInputs m) { prepareMaterial(m); vec4 c = getColor(); float t = texture(materialParams_glyphMap, getUV0()).r;
+  vec3 ink = c.a < 0.17 ? vec3(0.95) : c.a < 0.5 ? vec3(1.0, 0.74, 0.10) : c.a < 0.83 ? vec3(0.62, 0.02, 0.02) : vec3(0.02, 0.035, 0.09);
+  vec3 a = mix(c.rgb, ink, smoothstep(0.25, 0.7, t)); m.baseColor.rgb = a * 0.92; m.roughness = 0.45; m.metallic = 0.0; m.emissive = vec4(a * materialParams.glow, 0.0); } }

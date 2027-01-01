@@ -1,4 +1,4 @@
-material { name : tw_ground, shadingModel : lit, requires : [ uv0, color, tangents ], parameters : [ { type : sampler2d, name : detail }, { type : float, name : wet } ] }
+material { name : tw_ground, shadingModel : lit, flipUV : false, requires : [ uv0, color, tangents ], parameters : [ { type : sampler2d, name : detail }, { type : float, name : wet } ] }
 fragment { void material(inout MaterialInputs m) { prepareMaterial(m); vec4 c = getColor(); highp vec2 uv = getUV0();
   float d = texture(materialParams_detail, uv).g, e = texture(materialParams_detail, uv * 0.137).g;
   m.baseColor.rgb = c.rgb * (0.82 + 0.9 * d + 0.9 * (e - 0.11)); m.roughness = clamp(0.95 - materialParams.wet * c.a * (1.4 + 6.0 * (0.12 - e)), 0.3, 1.0); m.metallic = 0.0; m.reflectance = 0.45; } }

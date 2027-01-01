@@ -451,7 +451,7 @@ public final class HudOverlayView extends View {
             "• 飛躍：屋頂出現藍色菱形時，按「飛躍」直接飛過去。",
             "• 爬牆：貼近大樓，把搖桿往前推就能往上跑。",
             "• 找光環：跟著畫面上方的箭頭走，收集 8 個就過關。",
-            "地圖資料 © OpenStreetMap contributors"
+            "地圖資料 © OpenStreetMap contributors、Overture Maps Foundation"
         };
         pText.setTextSize(13f * dp);
         pText.setColor(0xFFE2E8F0);

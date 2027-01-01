@@ -4,15 +4,23 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Random;
 
 /**
- * 台北市中山區的真實地圖（由 tools/city/build_city.py 從 OpenStreetMap 產生）：
- * 建築輪廓、道路網、人行道、路樹與光環點。座標 x=東、z=南，單位公尺。
+ * 整個台北市中山區的真實地圖（由 tools/city/build_city.py 產生）：
+ * 建築輪廓、道路網、人行道、路樹、光環點、地形與河面。座標 x=東、z=南，單位公尺。
  */
 public final class CityMap {
-    public static final float HALF = 720f;
-    private static final float CELL = 40f;
-    private static final int N = 38;
+    private static final float CELL = 40f, BUCKET = 120f;
+    public static final int OUTSIDE = 0, LAND = 1, WATER = 2;
+    private float minX, minZ;
+    private int nX, nZ, bX, bZ;
+    private float terX, terZ, terStep, maskX, maskZ, maskStep;
+    private int terNx, terNz, maskNx, maskNz;
+    private short[] ter;
+    private byte[] mask;
+    /** 道路與人行步道依 120 公尺分格，找附近的路不必掃過整個行政區 */
+    private int[][] edgeBucket, walkBucket;
 
     public static final class Solid {
         public int id, nameId;
@@ -62,7 +70,7 @@ public final class CityMap {
     public int[][] out;                 // 每個節點可走的路：edge*2 + (反向?1:0)
     public float[][] walks, trees, rings;
     public String[] names;
-    private final int[][] grid = new int[N * N][];
+    private int[][] grid;
     private int stamp = 0;
     public final Solid[] hits = new Solid[4096];
 
@@ -70,7 +78,6 @@ public final class CityMap {
         CityMap m = new CityMap();
         int n = in.readInt();
         m.solids = new Solid[n];
-        int[] cnt = new int[N * N];
         for (int i = 0; i < n; i++) {
             Solid s = new Solid();
             s.id = i; s.base = in.readFloat(); s.h = in.readFloat(); s.nameId = in.readUnsignedShort();
@@ -85,11 +92,21 @@ public final class CityMap {
             s.zipPoints = zipPoints(s);
             m.solids[i] = s;
         }
+        float maxX = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
+        m.minX = m.minZ = Float.MAX_VALUE;
+        for (Solid s : m.solids) {
+            m.minX = Math.min(m.minX, s.minX); m.minZ = Math.min(m.minZ, s.minZ);
+            maxX = Math.max(maxX, s.maxX); maxZ = Math.max(maxZ, s.maxZ);
+        }
+        m.nX = (int) ((maxX - m.minX) / CELL) + 1; m.nZ = (int) ((maxZ - m.minZ) / CELL) + 1;
+        m.bX = (int) ((maxX - m.minX) / BUCKET) + 1; m.bZ = (int) ((maxZ - m.minZ) / BUCKET) + 1;
+        m.grid = new int[m.nX * m.nZ][];
+        int[] cnt = new int[m.nX * m.nZ];
         for (int pass = 0; pass < 2; pass++) {
             if (pass == 1) for (int c = 0; c < cnt.length; c++) { m.grid[c] = new int[cnt[c]]; cnt[c] = 0; }
             for (Solid s : m.solids) {
-                for (int gx = cell(s.minX); gx <= cell(s.maxX); gx++) for (int gz = cell(s.minZ); gz <= cell(s.maxZ); gz++) {
-                    int c = gx * N + gz;
+                for (int gx = m.cx(s.minX); gx <= m.cx(s.maxX); gx++) for (int gz = m.cz(s.minZ); gz <= m.cz(s.maxZ); gz++) {
+                    int c = gx * m.nZ + gz;
                     if (pass == 1) m.grid[c][cnt[c]] = s.id;
                     cnt[c]++;
                 }
@@ -123,6 +140,18 @@ public final class CityMap {
             in.readFully(b);
             m.names[i] = new String(b, StandardCharsets.UTF_8);
         }
+        m.terX = in.readFloat(); m.terZ = in.readFloat(); m.terNx = in.readInt(); m.terNz = in.readInt(); m.terStep = in.readFloat();
+        m.ter = new short[m.terNx * m.terNz];
+        for (int i = 0; i < m.ter.length; i++) m.ter[i] = in.readShort();
+        m.maskX = in.readFloat(); m.maskZ = in.readFloat(); m.maskNx = in.readInt(); m.maskNz = in.readInt(); m.maskStep = in.readFloat();
+        m.mask = new byte[m.maskNx * m.maskNz];
+        in.readFully(m.mask);
+        float[] x = new float[m.edges.length], z = new float[m.edges.length];
+        for (int i = 0; i < x.length; i++) { Edge e = m.edges[i]; x[i] = (m.nx[e.a] + m.nx[e.b]) * 0.5f; z[i] = (m.nz[e.a] + m.nz[e.b]) * 0.5f; }
+        m.edgeBucket = m.fill(x.length, x, z);
+        x = new float[m.walks.length]; z = new float[m.walks.length];
+        for (int i = 0; i < x.length; i++) { x[i] = m.walks[i][0]; z[i] = m.walks[i][1]; }
+        m.walkBucket = m.fill(x.length, x, z);
         return m;
     }
 
@@ -149,14 +178,63 @@ public final class CityMap {
         return Arrays.copyOf(r, c);
     }
 
-    private static int cell(float v) { return Math.max(0, Math.min(N - 1, (int) ((v + N * CELL * 0.5f) / CELL))); }
+    private int cx(float v) { return Math.max(0, Math.min(nX - 1, (int) ((v - minX) / CELL))); }
+    private int cz(float v) { return Math.max(0, Math.min(nZ - 1, (int) ((v - minZ) / CELL))); }
+
+    private int bucket(float x, float z) {
+        return Math.max(0, Math.min(bX - 1, (int) ((x - minX) / BUCKET))) * bZ + Math.max(0, Math.min(bZ - 1, (int) ((z - minZ) / BUCKET)));
+    }
+
+    private int[][] fill(int n, float[] x, float[] z) {
+        int[] c = new int[bX * bZ];
+        for (int i = 0; i < n; i++) c[bucket(x[i], z[i])]++;
+        int[][] b = new int[c.length][];
+        for (int i = 0; i < c.length; i++) { b[i] = new int[c[i]]; c[i] = 0; }
+        for (int i = 0; i < n; i++) { int k = bucket(x[i], z[i]); b[k][c[k]++] = i; }
+        return b;
+    }
+
+    private int pick(int[][] b, float x, float z, float radius, Random r) {
+        for (int t = 0; t < 12; t++) {
+            int[] l = b[bucket(x + (r.nextFloat() * 2f - 1f) * radius, z + (r.nextFloat() * 2f - 1f) * radius)];
+            if (l.length > 0) return l[r.nextInt(l.length)];
+        }
+        return -1;
+    }
+
+    /** 隨機挑一條附近的路／人行步道，附近沒有就回傳 -1 */
+    public int randomEdge(float x, float z, float radius, Random r) { return pick(edgeBucket, x, z, radius, r); }
+    public int randomWalk(float x, float z, float radius, Random r) { return pick(walkBucket, x, z, radius, r); }
+
+    /** 附近一圈格子裡的所有道路 */
+    public int[][] edgesNear(float x, float z) {
+        int[][] o = new int[9][];
+        for (int i = 0; i < 9; i++) o[i] = edgeBucket[bucket(x + (i % 3 - 1) * BUCKET, z + (i / 3 - 1) * BUCKET)];
+        return o;
+    }
+
+    /** 地面高度：市區是 0，圓山、劍潭山與大直後山是真實地形 */
+    public float ground(float x, float z) {
+        float fx = (x - terX) / terStep, fz = (z - terZ) / terStep;
+        int i = Math.max(0, Math.min(terNx - 2, (int) fx)), j = Math.max(0, Math.min(terNz - 2, (int) fz)), k = j * terNx + i;
+        short a = ter[k], b = ter[k + 1], c = ter[k + terNx], d = ter[k + terNx + 1];
+        if ((a | b | c | d) == 0) return 0f;
+        fx -= i; fz -= j;
+        return ((a * (1f - fx) + b * fx) * (1f - fz) + (c * (1f - fx) + d * fx) * fz) * 0.1f;
+    }
+
+    /** OUTSIDE 中山區外、LAND 陸地、WATER 河面 */
+    public int zone(float x, float z) {
+        int i = (int) Math.floor((x - maskX) / maskStep), j = (int) Math.floor((z - maskZ) / maskStep);
+        return i < 0 || j < 0 || i >= maskNx || j >= maskNz ? OUTSIDE : mask[j * maskNx + i];
+    }
 
     /** 找出範圍內的建築，結果放在 hits，回傳數量 */
     public int query(float x0, float z0, float x1, float z1) {
         stamp++;
         int c = 0;
-        for (int gx = cell(Math.min(x0, x1)); gx <= cell(Math.max(x0, x1)); gx++) for (int gz = cell(Math.min(z0, z1)); gz <= cell(Math.max(z0, z1)); gz++) {
-            for (int id : grid[gx * N + gz]) {
+        for (int gx = cx(Math.min(x0, x1)); gx <= cx(Math.max(x0, x1)); gx++) for (int gz = cz(Math.min(z0, z1)); gz <= cz(Math.max(z0, z1)); gz++) {
+            for (int id : grid[gx * nZ + gz]) {
                 Solid s = solids[id];
                 if (s.stamp == stamp) continue;
                 s.stamp = stamp;
