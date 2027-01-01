@@ -43,9 +43,10 @@ public final class HudOverlayView extends View {
     private final Paint pText = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     // 即時 HUD 狀態
-    private volatile int speedKmh, altM, ringsGot, goal = 15, score, combo;
+    private volatile int speedKmh, altM, ringsGot, goal = 8, score, combo;
     private volatile boolean hasZip;
     private volatile float zipX, zipY;
+    private final android.graphics.Path arrow = new android.graphics.Path();
     private String toastMsg = "";
     private long toastUntil = 0L;
     private boolean showHelp = false;
@@ -140,7 +141,7 @@ public final class HudOverlayView extends View {
 
         // 標題畫面三張時段卡片
         float cardGap = 12f * dp;
-        float maxRowW = Math.min(w - 56f * dp, 660f * dp);
+        float maxRowW = Math.min(w * 0.64f, 560f * dp);
         float cardW = (maxRowW - cardGap * 2f) / 3f;
         float cardH = cardW * 0.78f;
         float startX = 28f * dp;
@@ -162,11 +163,11 @@ public final class HudOverlayView extends View {
         } else {
             drawPlayHud(c, w, h);
             if (mode == CityWorld.MODE_PAUSE) {
-                drawModal(c, w, h, "巡邏暫停", "隨時可繼續在寫實摩天大樓群之間射絲擺盪，或切換城市時段。", "繼續擺盪", "切換時段");
+                drawModal(c, w, h, "巡邏暫停", "休息一下，準備好再繼續！", "繼續擺盪", "切換時段");
             } else if (mode == CityWorld.MODE_END) {
                 int kmh = Math.round(world.maxSpeed * 3.6f);
-                drawModal(c, w, h, "城市巡邏完成！",
-                    "已完成 " + ringsGot + " 個高空光環巡邏，總分 " + score + " 分，最高時速 " + kmh + " km/h！",
+                drawModal(c, w, h, "中山區巡邏完成！",
+                    "光環 " + ringsGot + " 個，總分 " + score + "，最高時速 " + kmh + " km/h！",
                     "繼續自由擺盪", "切換時段");
             }
         }
@@ -196,7 +197,7 @@ public final class HudOverlayView extends View {
         pText.setTextAlign(Paint.Align.LEFT);
         pText.setTextSize(11.5f * dp);
         pText.setColor(0xFFFDA4AF);
-        c.drawText("NATIVE 3D · SKYLINE WEB-SWINGER", left + 34f * dp, topCards - 103f * dp, pText);
+        c.drawText("台北市中山區 · 真實街道", left + 34f * dp, topCards - 103f * dp, pText);
 
         pText.setTextSize(42f * dp);
         pText.setColor(Color.WHITE);
@@ -207,7 +208,7 @@ public final class HudOverlayView extends View {
 
         pText.setTextSize(13.5f * dp);
         pText.setColor(0xFFCBD5E1);
-        c.drawText("原生 OpenGL ES 3.0 寫實都市 · 自由對高樓射絲擺盪、飛簷走壁與街頭穿梭", left, topCards - 24f * dp, pText);
+        c.drawText("從中山北路盪到行天宮，遠處就是圓山大飯店和台北 101", left, topCards - 24f * dp, pText);
 
         // 三張時段卡片
         for (int i = 0; i < 3; i++) {
@@ -280,6 +281,30 @@ public final class HudOverlayView extends View {
             drawStatChip(c, x + 8f * dp, y, "連擊", "x" + combo, 0xFFFDA4AF);
         }
 
+        // 所在街道與最近光環的方向
+        if (!world.placeName.isEmpty()) drawStatChip(c, 16f * dp, 60f * dp, "現在位置", world.placeName, 0xFFFFE08A);
+        if (world.ringDist >= 0f) {
+            float ang = CityWorld.angDiff(world.ringAngle, world.camYaw);    // 正值 = 在右邊
+            float ax = w * 0.5f, ay = 76f * dp;
+            c.save();
+            c.translate(ax, ay);
+            c.rotate((float) Math.toDegrees(ang));
+            arrow.reset();
+            arrow.moveTo(0, -17f * dp); arrow.lineTo(12f * dp, 12f * dp); arrow.lineTo(0, 5f * dp); arrow.lineTo(-12f * dp, 12f * dp); arrow.close();
+            pFill.setColor(0xFF38D5FF);
+            c.drawPath(arrow, pFill);
+            pStroke.setColor(0xCC06202E);
+            pStroke.setStrokeWidth(1.6f * dp);
+            c.drawPath(arrow, pStroke);
+            c.restore();
+            pText.setTextAlign(Paint.Align.CENTER);
+            pText.setTextSize(13f * dp);
+            pText.setColor(Color.WHITE);
+            pText.setShadowLayer(3f * dp, 0, 0, 0xFF000000);
+            c.drawText("光環 " + Math.round(world.ringDist) + " m", ax, ay + 32f * dp, pText);
+            pText.clearShadowLayer();
+        }
+
         // 右上工具鍵
         drawIconButton(c, btnMuteRect, actions.isMuted() ? "🔇" : "🔊", actions.isMuted() ? 0.5f : 1f);
         drawIconButton(c, btnHelpRect, "?", 1f);
@@ -289,7 +314,7 @@ public final class HudOverlayView extends View {
         if (System.currentTimeMillis() < toastUntil && toastMsg != null && !toastMsg.isEmpty()) {
             pText.setTextSize(13.5f * dp);
             float tw = pText.measureText(toastMsg) + 32f * dp;
-            RectF tr = new RectF(w * 0.5f - tw * 0.5f, 68f * dp, w * 0.5f + tw * 0.5f, 100f * dp);
+            RectF tr = new RectF(w * 0.5f - tw * 0.5f, 122f * dp, w * 0.5f + tw * 0.5f, 154f * dp);
             pFill.setColor(0xDC0A101C);
             c.drawRoundRect(tr, 16f * dp, 16f * dp, pFill);
             pStroke.setColor(0x33FFFFFF);
@@ -408,7 +433,7 @@ public final class HudOverlayView extends View {
     private void drawHelpModal(Canvas c, int w, int h) {
         pFill.setColor(0xBB060A12);
         c.drawRect(0, 0, w, h, pFill);
-        float cw = Math.min(w * 0.88f, 440f * dp), ch = 260f * dp;
+        float cw = Math.min(w * 0.88f, 440f * dp), ch = 278f * dp;
         RectF card = new RectF((w - cw) * 0.5f, (h - ch) * 0.5f, (w + cw) * 0.5f, (h + ch) * 0.5f);
         pFill.setColor(0xF40C121E);
         c.drawRoundRect(card, 16f * dp, 16f * dp, pFill);
@@ -422,15 +447,16 @@ public final class HudOverlayView extends View {
         c.drawText("操作指南", card.left + 24f * dp, card.top + 42f * dp, pText);
 
         String[] lines = {
-            "• 射絲擺盪：按住「擺盪」鍵，或直接按住畫面中任意摩天大樓射絲！",
-            "• 屋頂飛躍：準星對準前方大樓屋頂出現藍色菱形時，按「飛躍」登頂。",
-            "• 飛簷走壁：空中貼近大樓玻璃帷幕並向前推搖桿，即可垂直奔跑。",
-            "• 視角旋轉：在畫面空白處滑動手指即可 360° 自由旋轉 3D 鏡頭。"
+            "• 擺盪：按住「擺盪」射出蜘蛛絲，盪到高點放開。",
+            "• 飛躍：屋頂出現藍色菱形時，按「飛躍」直接飛過去。",
+            "• 爬牆：貼近大樓，把搖桿往前推就能往上跑。",
+            "• 找光環：跟著畫面上方的箭頭走，收集 8 個就過關。",
+            "地圖資料 © OpenStreetMap contributors"
         };
         pText.setTextSize(13f * dp);
         pText.setColor(0xFFE2E8F0);
         for (int i = 0; i < lines.length; i++) {
-            c.drawText(lines[i], card.left + 24f * dp, card.top + 82f * dp + i * 28f * dp, pText);
+            c.drawText(lines[i], card.left + 24f * dp, card.top + 78f * dp + i * 27f * dp, pText);
         }
 
         float bh = 42f * dp;

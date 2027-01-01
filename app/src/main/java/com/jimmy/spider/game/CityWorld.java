@@ -4,15 +4,13 @@ import java.util.ArrayList;
 import java.util.Random;
 
 /**
- * 3D 寫實開放都市物理引擎：摩天大樓群、3D 鐘擺射絲擺盪、屋頂飛躍、飛簷走壁、
- * 街道寫實車流（含紐約計程車）與人行道漫步行人。
+ * 台北市中山區開放世界物理引擎：真實建築輪廓碰撞、3D 鐘擺射絲擺盪、屋頂飛躍、飛簷走壁、
+ * 沿真實道路行駛的車流（含計程車、公車、機車）與人行道行人。
  */
 public final class CityWorld {
     public static final float DT = 1f / 60f;
     public static final float GRAV = 27.5f;
-    public static final float BLOCK = 58f;
-    public static final int GRID_HALF = 5;
-    public static final float CITY_LIMIT = (GRID_HALF + 0.65f) * BLOCK;
+    public static final float CITY_LIMIT = CityMap.HALF - 25f;
     public static final float WEB_RANGE = 122f;
     public static final float ZIP_RANGE = 98f;
     public static final float T2 = (float) (Math.PI * 2.0);
@@ -22,21 +20,9 @@ public final class CityWorld {
     public static final int MODE_PAUSE = 2;
     public static final int MODE_END = 3;
 
-    public static final String[] LV_NAME = {"曼哈頓晨光", "夕陽金輝", "霓虹夜城"};
-    public static final String[] LV_SUB  = {"MIDTOWN DAYLIGHT", "GOLDEN SUNSET", "MIDNIGHT NEON"};
-    public static final int[] LV_SEED = {20271, 20272, 20273};
-
-    public static final class Building {
-        public int id;
-        public float x, z, w, d, h, topH;
-        public int style; // 0..5
-        public boolean hasSetback;
-        public float sbW, sbD, sbH;
-        public float spire;
-        public boolean waterTower, helipad, billboard;
-        public int billboardColor;
-        public float[][] zipPoints;
-    }
+    public static final String[] LV_NAME = {"中山晨光", "中山夕照", "林森夜色"};
+    public static final String[] LV_SUB  = {"ZHONGSHAN MORNING", "ZHONGSHAN SUNSET", "LINSEN NIGHT"};
+    private static final String[] LV_START = {"台北老爺大酒店", "台北晶華酒店", "台北大倉久和大飯店"};
 
     public static final class HoloRing {
         public float x, y, z, rotY, pulse;
@@ -49,12 +35,13 @@ public final class CityWorld {
     public static final int VEH_POLICE = 3;
     public static final int VEH_BUS   = 4;
     public static final int VEH_TRUCK = 5;
+    public static final int VEH_SCOOTER = 6;
 
     public static final class Car {
         public int type; // 0..5
-        public boolean axisX;
-        public float dir;
-        public float x, z, speed, length;
+        public int edge;          // 道路編號 * 2 + 是否反向
+        public float s, lane;     // 已行駛距離、車道偏移
+        public float x, y, z, heading, speed, cur, length;
         public float r, g, b;
         public float wheelSpin;
         public float sirenPhase;
@@ -66,19 +53,8 @@ public final class CityWorld {
         public float speed;
         public float walkPhase;
         public float pauseTimer;
+        public int walk;
         public float height;
-        public float minCoord, maxCoord;
-        public boolean alongX;
-        public float coatR, coatG, coatB;
-        public float pantsR, pantsG, pantsB;
-        public float skinR, skinG, skinB;
-        public float hairR, hairG, hairB;
-        public int style;     // 0=商務西裝, 1=長大衣, 2=休閒連帽衣, 3=運動夾克
-        public int accessory; // 0=無, 1=後背包, 2=手提公事包/托特包, 3=棒球帽/毛帽
-    }
-
-    public static final class TreeProp {
-        public float x, z, scale;
     }
 
     public static final class Particle {
@@ -98,11 +74,10 @@ public final class CityWorld {
         void onSfxComplete();
     }
 
-    public final ArrayList<Building> buildings = new ArrayList<>();
+    public final CityMap map;
     public final ArrayList<HoloRing> rings = new ArrayList<>();
     public final ArrayList<Car> cars = new ArrayList<>();
     public final ArrayList<Pedestrian> pedestrians = new ArrayList<>();
-    public final ArrayList<TreeProp> trees = new ArrayList<>();
     public final ArrayList<Particle> particles = new ArrayList<>();
 
     public int mode = MODE_TITLE;
@@ -110,7 +85,7 @@ public final class CityWorld {
     public float time = 0f;
     public int score = 0;
     public int ringsGot = 0;
-    public int goal = 15;
+    public int goal = 8;
     public int combo = 0;
     public float comboTimer = 0f;
     public float maxSpeed = 0f;
@@ -124,7 +99,7 @@ public final class CityWorld {
     public float vx, vy, vz;
     public float yaw, camYaw, camPitch = 0.16f;
     public boolean grounded = true;
-    public Building onBuilding;
+    public CityMap.Solid onBuilding;
 
     // 射絲擺盪
     public boolean swinging;
@@ -143,7 +118,7 @@ public final class CityWorld {
     // 飛簷走壁
     public boolean wallRunning;
     public float wallNx, wallNz;
-    public Building wallBld;
+    public CityMap.Solid wallBld;
 
     // 自然動畫輔助參數
     public float runCycle;
@@ -159,23 +134,32 @@ public final class CityWorld {
 
     public Listener listener;
 
+    // 導覽資訊：所在街道、最近的光環
+    public String placeName = "";
+    public float ringDist = -1f, ringAngle;
+    public float titleYaw;
+    private int tick;
+    private final Random rnd = new Random(1040);
+    private final float[] nearOut = new float[5];
+
+    public CityWorld(CityMap map) { this.map = map; }
+
     public void loadLevel(int lv) {
         this.level = Math.max(0, Math.min(2, lv));
-        generateCity(LV_SEED[this.level]);
-
-        Building start = buildings.get(0);
-        for (Building b : buildings) {
-            if (b.x > 10 && b.z < 10 && b.z > -80 && b.h < 56) {
-                start = b;
-                break;
-            }
+        CityMap.Solid start = map.find(LV_START[this.level]);
+        if (start == null) start = map.solids[0];
+        // 從面向台北 101 那一側的屋頂角落出發
+        float fxT = 0.921f, fzT = 0.389f, best = -1e9f;
+        px = (start.minX + start.maxX) * 0.5f; pz = (start.minZ + start.maxZ) * 0.5f;
+        for (float[] zp : start.zipPoints) {
+            float d = zp[0] * fxT + zp[2] * fzT;
+            if (d > best) { best = d; px = zp[0]; pz = zp[2]; }
         }
-        px = start.x;
         py = start.h;
-        pz = start.z + start.d * 0.35f;
+        titleYaw = (float) Math.atan2(-fxT, -fzT);
         vx = vy = vz = 0f;
-        yaw = 0f;
-        camYaw = 0f;
+        yaw = titleYaw;
+        camYaw = titleYaw;
         camPitch = 0.16f;
         grounded = true;
         onBuilding = start;
@@ -198,235 +182,190 @@ public final class CityWorld {
         completed = false;
         shake = 0f;
         particles.clear();
+        populate();
+        updateGuide();
     }
 
-    private void generateCity(int seed) {
-        Random R = new Random(seed);
-        buildings.clear();
+    private static final float[][] CAR_COLS = {
+        {0.92f, 0.92f, 0.93f}, {0.10f, 0.11f, 0.13f}, {0.62f, 0.64f, 0.67f}, {0.55f, 0.10f, 0.12f},
+        {0.12f, 0.24f, 0.44f}, {0.34f, 0.36f, 0.40f}, {0.72f, 0.66f, 0.56f}
+    };
+    private static final int[] CAR_MIX = {
+        VEH_SCOOTER, VEH_TAXI, VEH_SEDAN, VEH_SCOOTER, VEH_SUV, VEH_SCOOTER, VEH_BUS, VEH_SEDAN, VEH_SCOOTER, VEH_TAXI, VEH_SCOOTER, VEH_TRUCK,
+        VEH_SEDAN, VEH_SCOOTER, VEH_SUV, VEH_TAXI, VEH_SCOOTER, VEH_POLICE
+    };
+
+    /** 光環、車流與行人 */
+    private void populate() {
         rings.clear();
         cars.clear();
         pedestrians.clear();
-        trees.clear();
-
-        int id = 0;
-        for (int gx = -GRID_HALF; gx <= GRID_HALF; gx++) {
-            for (int gz = -GRID_HALF; gz <= GRID_HALF; gz++) {
-                if (gx == 0 && gz == 0) {
-                    // 中央廣場種植四棵城市路樹
-                    for (float sx : new float[]{-14f, 14f}) {
-                        for (float sz : new float[]{-14f, 14f}) {
-                            TreeProp tp = new TreeProp();
-                            tp.x = sx; tp.z = sz; tp.scale = 0.9f + R.nextFloat() * 0.35f;
-                            trees.add(tp);
-                        }
-                    }
-                    continue;
-                }
-
-                float cx = gx * BLOCK, cz = gz * BLOCK;
-                float distC = (float) Math.hypot(gx, gz);
-                boolean landmark = (gx == 0 && gz == -1) || (gx == 1 && gz == -2) || (gx == -2 && gz == -1);
-                float baseH = landmark
-                    ? 114f + R.nextFloat() * 34f
-                    : Math.max(24f, (98f - distC * 8.2f) * (0.55f + R.nextFloat() * 0.72f));
-                float w = landmark ? 34f : 24f + R.nextFloat() * 13f;
-                float d = landmark ? 34f : 24f + R.nextFloat() * 13f;
-                float ox = (R.nextFloat() - 0.5f) * (36f - w);
-                float oz = (R.nextFloat() - 0.5f) * (36f - d);
-
-                Building b = new Building();
-                b.id = id++;
-                b.x = cx + ox;
-                b.z = cz + oz;
-                b.w = w;
-                b.d = d;
-                b.h = Math.round(baseH);
-                if (landmark) b.style = R.nextFloat() < 0.6f ? 0 : 5;
-                else if (b.h > 68) b.style = R.nextInt(3);
-                else if (b.h > 46) b.style = R.nextInt(5);
-                else b.style = R.nextFloat() < 0.55f ? 4 : 3;
-
-                if (b.h > 60 && R.nextFloat() < 0.68f) {
-                    b.hasSetback = true;
-                    b.sbW = w * (0.62f + R.nextFloat() * 0.14f);
-                    b.sbD = d * (0.62f + R.nextFloat() * 0.14f);
-                    b.sbH = Math.round(12f + R.nextFloat() * 20f);
-                    b.topH = b.h + b.sbH;
-                } else {
-                    b.topH = b.h;
-                }
-
-                if (landmark || (b.topH > 86 && R.nextFloat() < 0.6f)) b.spire = 16f + R.nextFloat() * 18f;
-                if ((b.style == 3 || b.style == 4) && b.h < 68 && R.nextFloat() < 0.58f) b.waterTower = true;
-                if (b.style <= 2 && b.spire == 0 && b.topH > 60 && R.nextFloat() < 0.45f) b.helipad = true;
-                if (distC <= 3.3f && R.nextFloat() < 0.35f) {
-                    b.billboard = true;
-                    b.billboardColor = R.nextInt(4);
-                }
-
-                float hw = w * 0.5f, hd = d * 0.5f;
-                if (b.hasSetback) {
-                    b.zipPoints = new float[][]{
-                        {b.x - hw + 1.2f, b.h, b.z - hd + 1.2f},
-                        {b.x + hw - 1.2f, b.h, b.z - hd + 1.2f},
-                        {b.x - hw + 1.2f, b.h, b.z + hd - 1.2f},
-                        {b.x + hw - 1.2f, b.h, b.z + hd - 1.2f},
-                        {b.x, b.topH, b.z}
-                    };
-                } else {
-                    b.zipPoints = new float[][]{
-                        {b.x - hw + 1.2f, b.h, b.z - hd + 1.2f},
-                        {b.x + hw - 1.2f, b.h, b.z - hd + 1.2f},
-                        {b.x - hw + 1.2f, b.h, b.z + hd - 1.2f},
-                        {b.x + hw - 1.2f, b.h, b.z + hd - 1.2f}
-                    };
-                }
-                buildings.add(b);
-
-                // 人行道街樹（市中心街區外緣）
-                if (Math.abs(gx) <= 3 && Math.abs(gz) <= 3 && R.nextFloat() < 0.65f) {
-                    TreeProp tp = new TreeProp();
-                    tp.x = cx + (R.nextBoolean() ? 19.5f : -19.5f);
-                    tp.z = cz + (R.nextFloat() - 0.5f) * 28f;
-                    tp.scale = 0.8f + R.nextFloat() * 0.4f;
-                    trees.add(tp);
-                }
-            }
-        }
-
-        // 高空光環檢查點
-        for (int i = 0; i < 24; i++) {
-            float lane = (R.nextInt(7) - 3) * BLOCK + BLOCK * 0.5f;
-            float along = (R.nextFloat() * 6f - 3f) * BLOCK;
-            boolean horiz = (i % 2 == 0);
+        for (float[] q : map.rings) {
+            if (Math.hypot(q[0] - px, q[1] - pz) > 620f) continue;
             HoloRing r = new HoloRing();
-            r.x = horiz ? along : lane;
-            r.z = horiz ? lane : along;
-            r.y = 26f + R.nextFloat() * 52f;
-            r.rotY = horiz ? (float) (Math.PI * 0.5) : 0f;
-            r.pulse = R.nextFloat() * T2;
+            r.x = q[0]; r.z = q[1];
+            r.y = 17f + rnd.nextFloat() * 22f;
+            r.rotY = q[2] + (float) (Math.PI * 0.5);
+            r.pulse = rnd.nextFloat() * T2;
             rings.add(r);
         }
-
-        // 72 輛多樣化寫實紐約車流（房車 / 黃色計程車 / SUV / NYPD 警車 / MTA 都會公車 / 物流貨車）
-        float[][] sedanCols = {
-            {0.88f, 0.90f, 0.94f}, {0.10f, 0.13f, 0.18f}, {0.68f, 0.11f, 0.14f},
-            {0.12f, 0.28f, 0.52f}, {0.34f, 0.38f, 0.44f}, {0.18f, 0.44f, 0.36f},
-            {0.58f, 0.56f, 0.52f}
-        };
-        for (int i = 0; i < 72; i++) {
+        for (int i = 0; i < 90; i++) {
             Car c = new Car();
-            c.axisX = (i % 2 == 0);
-            int laneIdx = (i / 2) % 9 - 4;
-            c.dir = ((i / 18) % 2 == 0) ? 1f : -1f;
-            float roadCenter = laneIdx * BLOCK + BLOCK * 0.5f;
-            float laneOff = c.dir * 3.5f;
-            // 同車道均勻錯開間距，避免車輛重疊穿模
-            int slotInLane = (i / 36);
-            float basePos = -CITY_LIMIT + 40f + slotInLane * 145f + R.nextFloat() * 75f + (laneIdx * 23f);
-            float pos = ((basePos + CITY_LIMIT) % (CITY_LIMIT * 2f)) - CITY_LIMIT;
-            c.x = c.axisX ? pos : roadCenter + laneOff;
-            c.z = c.axisX ? roadCenter + laneOff : pos;
-
-            int roll = i % 12;
-            if (roll == 0 || roll == 6) c.type = VEH_TAXI;
-            else if (roll == 1) c.type = VEH_POLICE;
-            else if (roll == 2) c.type = VEH_BUS;
-            else if (roll == 3) c.type = VEH_TRUCK;
-            else if (roll == 4 || roll == 8 || roll == 10) c.type = VEH_SUV;
-            else c.type = VEH_SEDAN;
-
-            if (c.type == VEH_TAXI) {
-                c.r = 0.96f; c.g = 0.72f; c.b = 0.08f; c.speed = 13.5f + R.nextFloat() * 5f; c.length = 4.6f;
-            } else if (c.type == VEH_POLICE) {
-                c.r = 0.92f; c.g = 0.94f; c.b = 0.98f; c.speed = 16.5f + R.nextFloat() * 4.5f; c.length = 4.8f;
-            } else if (c.type == VEH_BUS) {
-                c.r = 0.90f; c.g = 0.93f; c.b = 0.96f; c.speed = 9.5f + R.nextFloat() * 2.5f; c.length = 10.2f;
-            } else if (c.type == VEH_TRUCK) {
-                c.r = 0.86f; c.g = 0.88f; c.b = 0.90f; c.speed = 10.5f + R.nextFloat() * 3f; c.length = 7.4f;
-            } else if (c.type == VEH_SUV) {
-                float[] col = sedanCols[R.nextInt(sedanCols.length)];
-                c.r = col[0]; c.g = col[1]; c.b = col[2]; c.speed = 12.5f + R.nextFloat() * 5.5f; c.length = 4.9f;
-            } else {
-                float[] col = sedanCols[R.nextInt(sedanCols.length)];
-                c.r = col[0]; c.g = col[1]; c.b = col[2]; c.speed = 14.0f + R.nextFloat() * 6.5f; c.length = 4.5f;
-            }
-            c.sirenPhase = R.nextFloat() * T2;
+            c.type = CAR_MIX[i % CAR_MIX.length];
+            float[] col = CAR_COLS[rnd.nextInt(CAR_COLS.length)];
+            c.r = col[0]; c.g = col[1]; c.b = col[2];
+            c.length = c.type == VEH_BUS ? 10.2f : c.type == VEH_TRUCK ? 7.4f : c.type == VEH_SCOOTER ? 2f : 4.7f;
+            c.speed = (c.type == VEH_BUS || c.type == VEH_TRUCK ? 8f : 10f) + rnd.nextFloat() * 4f;
+            c.cur = c.speed;
+            c.sirenPhase = rnd.nextFloat() * T2;
+            spawnCar(c, 0f);
             cars.add(c);
         }
-
-        // 112 位多樣化都會街頭行人（西裝 / 長大衣 / 連帽衣 / 夾克 + 髮色 + 後背包 / 公事包 / 帽子）
-        float[][] coats = {
-            {0.14f, 0.17f, 0.24f}, {0.56f, 0.15f, 0.18f}, {0.18f, 0.38f, 0.34f},
-            {0.70f, 0.56f, 0.40f}, {0.26f, 0.28f, 0.34f}, {0.14f, 0.28f, 0.52f},
-            {0.66f, 0.32f, 0.18f}, {0.82f, 0.80f, 0.76f}, {0.22f, 0.22f, 0.24f},
-            {0.34f, 0.46f, 0.28f}
-        };
-        float[][] skins = {
-            {0.89f, 0.73f, 0.61f}, {0.77f, 0.57f, 0.43f}, {0.50f, 0.34f, 0.24f}, {0.93f, 0.80f, 0.70f}
-        };
-        float[][] hairs = {
-            {0.08f, 0.07f, 0.07f}, {0.26f, 0.16f, 0.10f}, {0.58f, 0.44f, 0.24f},
-            {0.42f, 0.42f, 0.44f}, {0.36f, 0.14f, 0.09f}
-        };
-        for (int i = 0; i < 112; i++) {
-            int gx = R.nextInt(7) - 3;
-            int gz = R.nextInt(7) - 3;
-            float bx = gx * BLOCK, bz = gz * BLOCK;
+        for (int i = 0; i < 56; i++) {
             Pedestrian ped = new Pedestrian();
-            ped.alongX = R.nextBoolean();
-            float sideSign = R.nextBoolean() ? 1f : -1f;
-            float sidewalkOff = sideSign * (19.0f + R.nextFloat() * 1.6f);
-            float dir = R.nextBoolean() ? 1f : -1f;
-            if (ped.alongX) {
-                ped.minCoord = bx - 18.5f;
-                ped.maxCoord = bx + 18.5f;
-                ped.x = ped.minCoord + R.nextFloat() * 37f;
-                ped.z = bz + sidewalkOff;
-                ped.dirX = dir; ped.dirZ = 0f;
-            } else {
-                ped.minCoord = bz - 18.5f;
-                ped.maxCoord = bz + 18.5f;
-                ped.x = bx + sidewalkOff;
-                ped.z = ped.minCoord + R.nextFloat() * 37f;
-                ped.dirX = 0f; ped.dirZ = dir;
-            }
-            ped.speed = 1.15f + R.nextFloat() * 0.85f;
-            ped.walkPhase = R.nextFloat() * T2;
-            ped.pauseTimer = 0f;
-            ped.height = 1.60f + R.nextFloat() * 0.24f;
-            float[] ct = coats[R.nextInt(coats.length)];
-            ped.coatR = ct[0]; ped.coatG = ct[1]; ped.coatB = ct[2];
-            float pShade = 0.12f + R.nextFloat() * 0.20f;
-            ped.pantsR = pShade; ped.pantsG = pShade + 0.02f; ped.pantsB = pShade + 0.09f;
-            float[] sk = skins[R.nextInt(skins.length)];
-            ped.skinR = sk[0]; ped.skinG = sk[1]; ped.skinB = sk[2];
-            float[] hr = hairs[R.nextInt(hairs.length)];
-            ped.hairR = hr[0]; ped.hairG = hr[1]; ped.hairB = hr[2];
-            ped.style = R.nextInt(4);
-            ped.accessory = R.nextInt(4);
+            ped.speed = 1.0f + rnd.nextFloat() * 0.7f;
+            ped.walkPhase = rnd.nextFloat() * T2;
+            ped.height = 1.52f + rnd.nextFloat() * 0.28f;
+            spawnPed(ped, 0f);
             pedestrians.add(ped);
         }
     }
 
-    /* ---------- 射絲擺盪 / 飛躍 / 跳躍指令 ---------- */
-    private float[] closestPointOnWall(Building b, float tx, float ty, float tz) {
-        float minX = b.x - b.w * 0.5f, maxX = b.x + b.w * 0.5f;
-        float minZ = b.z - b.d * 0.5f, maxZ = b.z + b.d * 0.5f;
-        float cx = clamp(tx, minX, maxX);
-        float cz = clamp(tz, minZ, maxZ);
-        if (cx > minX && cx < maxX && cz > minZ && cz < maxZ) {
-            float dl = cx - minX, dr = maxX - cx, df = cz - minZ, db = maxZ - cz;
-            float m = Math.min(Math.min(dl, dr), Math.min(df, db));
-            if (m == dl) cx = minX;
-            else if (m == dr) cx = maxX;
-            else if (m == df) cz = minZ;
-            else cz = maxZ;
+    private void spawnCar(Car c, float minDist) {
+        for (int t = 0; t < 80; t++) {
+            int i = rnd.nextInt(map.edges.length);
+            CityMap.Edge e = map.edges[i];
+            if (e.kind == 1 && (c.type == VEH_BUS || c.type == VEH_TRUCK || rnd.nextFloat() < 0.6f)) continue;
+            if (e.kind == 4 && c.type == VEH_SCOOTER) continue;      // 高架路禁行機車
+            float f = rnd.nextFloat();
+            float x = lerp(map.nx[e.a], map.nx[e.b], f), z = lerp(map.nz[e.a], map.nz[e.b], f);
+            float d = (float) Math.hypot(x - px, z - pz);
+            if (t < 70 && (d < minDist || d > 250f)) continue;
+            boolean back = !e.oneway && rnd.nextBoolean();
+            c.edge = i * 2 + (back ? 1 : 0);
+            c.s = (back ? 1f - f : f) * e.len;
+            pickLane(c);
+            placeCar(c, 1f);
+            return;
         }
-        float cy = clamp(ty, 10f, b.h - 1.5f);
-        return new float[]{cx, cy, cz};
     }
 
+    private void pickLane(Car c) {
+        CityMap.Edge e = map.edges[c.edge >> 1];
+        float half = e.oneway ? e.width : e.width * 0.5f;
+        int lanes = Math.max(1, Math.round((half - 0.4f) / 3.2f));
+        int l = c.type == VEH_BUS || c.type == VEH_SCOOTER ? lanes - 1 : rnd.nextInt(lanes);   // 公車與機車靠右
+        c.lane = (e.oneway ? -e.width * 0.5f : 0f) + half * (l + 0.5f) / lanes + (c.type == VEH_SCOOTER ? Math.min(1.0f, half / lanes * 0.3f) : 0f);
+    }
+
+    private void placeCar(Car c, float blend) {
+        CityMap.Edge e = map.edges[c.edge >> 1];
+        boolean back = (c.edge & 1) == 1;
+        int a = back ? e.b : e.a, b = back ? e.a : e.b;
+        float l = Math.max(0.1f, e.len), f = c.s / l;
+        float dx = (map.nx[b] - map.nx[a]) / l, dz = (map.nz[b] - map.nz[a]) / l;
+        float tx = map.nx[a] + dx * c.s - dz * c.lane, tz = map.nz[a] + dz * c.s + dx * c.lane;   // 靠右行駛
+        c.x = lerp(c.x, tx, blend); c.z = lerp(c.z, tz, blend);
+        c.y = lerp(c.y, lerp(map.ny[a], map.ny[b], f), blend);
+        c.heading += angDiff(c.heading, (float) Math.atan2(dx, dz)) * blend;
+    }
+
+    private void stepCar(Car c) {
+        // 前方有車就減速
+        float want = c.speed;
+        float hx = (float) Math.sin(c.heading), hz = (float) Math.cos(c.heading);
+        for (Car o : cars) {
+            if (o == c || Math.abs(o.x - c.x) > 16f || Math.abs(o.z - c.z) > 16f || Math.abs(o.y - c.y) > 3f) continue;
+            float dx = o.x - c.x, dz = o.z - c.z, along = dx * hx + dz * hz, side = Math.abs(dx * hz - dz * hx);
+            float gap = along - (c.length + o.length) * 0.5f;
+            if (along > 0f && gap < 5f && side < 1.5f && Math.cos(o.heading - c.heading) > 0.3) want = Math.min(want, Math.max(0f, (gap - 1.2f) * 2.5f));
+        }
+        c.cur += clamp(want - c.cur, -14f * DT, 5f * DT);
+        c.s += c.cur * DT;
+        c.wheelSpin += c.cur * DT * 2.9f;
+        c.sirenPhase += DT * 9.5f;
+        int guard = 0;
+        while (c.s >= map.edges[c.edge >> 1].len && guard++ < 6) {
+            CityMap.Edge e = map.edges[c.edge >> 1];
+            boolean back = (c.edge & 1) == 1;
+            int node = back ? e.a : e.b, from = back ? e.b : e.a;
+            float ix = map.nx[node] - map.nx[from], iz = map.nz[node] - map.nz[from];
+            int pick = -1;
+            float best = -9f;
+            for (int o : map.out[node]) {
+                CityMap.Edge q = map.edges[o >> 1];
+                if (o >> 1 == c.edge >> 1 || (q.kind == 4 && c.type == VEH_SCOOTER) || (q.kind == 1 && c.type == VEH_BUS)) continue;
+                int to = (o & 1) == 1 ? q.a : q.b;
+                float ox = map.nx[to] - map.nx[node], oz = map.nz[to] - map.nz[node];
+                float cos = (ix * ox + iz * oz) / Math.max(0.01f, e.len * q.len);
+                if (cos < -0.7f) continue;
+                float sc = cos + q.kind * 0.15f + rnd.nextFloat() * 1.3f;
+                if (sc > best) { best = sc; pick = o; }
+            }
+            if (pick < 0) { spawnCar(c, 90f); return; }
+            c.s -= e.len;
+            boolean same = map.edges[pick >> 1].width == e.width && map.edges[pick >> 1].oneway == e.oneway;
+            c.edge = pick;
+            if (!same) pickLane(c);
+        }
+        placeCar(c, 0.16f);
+        float dx = c.x - px, dz = c.z - pz;
+        if (dx * dx + dz * dz > 280f * 280f) spawnCar(c, 150f);
+    }
+
+    private void spawnPed(Pedestrian p, float minDist) {
+        if (map.walks.length == 0) return;
+        for (int t = 0; t < 60; t++) {
+            int i = rnd.nextInt(map.walks.length);
+            float[] w = map.walks[i];
+            float d = (float) Math.hypot(w[0] - px, w[1] - pz);
+            if (t < 59 && (d < minDist || d > 85f)) continue;
+            float f = rnd.nextFloat(), l = (float) Math.hypot(w[2] - w[0], w[3] - w[1]), dir = rnd.nextBoolean() ? 1f : -1f;
+            p.walk = i;
+            p.x = lerp(w[0], w[2], f); p.z = lerp(w[1], w[3], f);
+            p.dirX = (w[2] - w[0]) / l * dir; p.dirZ = (w[3] - w[1]) / l * dir;
+            return;
+        }
+    }
+
+    private void stepPed(Pedestrian p) {
+        if (p.pauseTimer > 0f) { p.pauseTimer -= DT; return; }
+        p.walkPhase += p.speed * DT * 4.6f;
+        p.x += p.dirX * p.speed * DT; p.z += p.dirZ * p.speed * DT;
+        float[] w = map.walks[p.walk];
+        float ex = w[2] - w[0], ez = w[3] - w[1], f = ((p.x - w[0]) * ex + (p.z - w[1]) * ez) / (ex * ex + ez * ez);
+        if ((f < 0f && p.dirX * ex + p.dirZ * ez < 0f) || (f > 1f && p.dirX * ex + p.dirZ * ez > 0f)) {
+            p.dirX = -p.dirX; p.dirZ = -p.dirZ; p.pauseTimer = 0.7f;
+        }
+        if (Math.abs(p.x - px) > 95f || Math.abs(p.z - pz) > 95f) spawnPed(p, 50f);
+    }
+
+    /** 更新所在街名與最近光環的方向（給介面顯示） */
+    private void updateGuide() {
+        String name = "";
+        if (onBuilding != null) name = map.names[onBuilding.nameId];
+        if (name.isEmpty()) {
+            float best = 60f * 60f;
+            for (CityMap.Edge e : map.edges) {
+                if (e.nameId == 0) continue;
+                float ax = map.nx[e.a], az = map.nz[e.a], ex = map.nx[e.b] - ax, ez = map.nz[e.b] - az;
+                float t = clamp(((px - ax) * ex + (pz - az) * ez) / Math.max(0.01f, e.len * e.len), 0f, 1f);
+                float dx = px - ax - ex * t, dz = pz - az - ez * t, d = dx * dx + dz * dz;
+                if (e.kind == 1) d += 200f;
+                if (d < best) { best = d; name = map.names[e.nameId]; }
+            }
+        }
+        placeName = name;
+        float bd = Float.MAX_VALUE;
+        ringDist = -1f;
+        for (HoloRing r : rings) {
+            if (r.collected) continue;
+            float d = (float) Math.hypot(r.x - px, r.z - pz);
+            if (d < bd) { bd = d; ringDist = d; ringAngle = (float) Math.atan2(-(r.x - px), -(r.z - pz)); }
+        }
+    }
+
+    /* ---------- 射絲擺盪 / 飛躍 / 跳躍指令 ---------- */
     public boolean startAutoSwing(int pointerId) {
         if (mode != MODE_PLAY || swinging) return false;
         float fx = (float) -Math.sin(camYaw), fz = (float) -Math.cos(camYaw);
@@ -434,32 +373,43 @@ public final class CityWorld {
         float lookAhead = 28f + clamp((float) Math.hypot(vx, vz) * 0.65f, 0f, 26f);
         float tx = px + fx * lookAhead, tz = pz + fz * lookAhead, ty = py + 34f;
 
-        float[] best = null;
-        float bestScore = 1e9f;
-        for (Building b : buildings) {
-            if (b.h < py + 6f && b.h < 22f) continue;
-            float[] pt = closestPointOnWall(b, tx, Math.min(b.h - 2f, ty), tz);
-            float dx = pt[0] - px, dy = pt[1] - (py + 1.4f), dz = pt[2] - pz;
+        // 挑出最適合的牆面，越前方、距離越剛好越好；被其他大樓擋住的不選
+        float[][] pts = new float[6][];
+        float[] scs = new float[6];
+        java.util.Arrays.fill(scs, 1e9f);
+        int c = map.query(px - 95f, pz - 95f, px + 95f, pz + 95f);
+        for (int k = 0; k < c; k++) {
+            CityMap.Solid b = map.hits[k];
+            if (b.h < py + 6f) continue;
+            b.nearest(tx, tz, nearOut);
+            float ay = clamp(ty, b.base + 0.5f, b.h - 0.8f);
+            float dx = nearOut[0] - px, dy = ay - (py + 1.4f), dz = nearOut[1] - pz;
             float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (dist < 11f || dist > WEB_RANGE || dy < 4f) continue;
             float hDist = Math.max(1f, (float) Math.hypot(dx, dz));
             float fwdDot = (dx * fx + dz * fz) / hDist;
             if (fwdDot < 0.08f) continue;
             float side = Math.abs((dx * rx + dz * rz) / hDist);
-            float sc = Math.abs(dist - 46f) * 0.9f + (1f - fwdDot) * 58f + Math.abs(dy - 30f) * 0.6f - side * 6f;
-            if (sc < bestScore) {
-                bestScore = sc;
-                best = pt;
-            }
+            float sc = Math.abs(dist - 40f) * 0.9f + (1f - fwdDot) * 50f + Math.abs(dy - 26f) * 0.9f - side * 6f;
+            float[] pt = {nearOut[0] + nearOut[2] * 0.1f, ay, nearOut[1] + nearOut[3] * 0.1f};
+            for (int q = 0; q < 6; q++) if (sc < scs[q]) { float ts = scs[q]; float[] tp = pts[q]; scs[q] = sc; pts[q] = pt; sc = ts; pt = tp; if (pt == null) break; }
+        }
+        float[] best = null;
+        for (float[] p : pts) {
+            if (p != null && !map.blocked(px, py + 1.4f, pz, p[0], p[1], p[2])) { best = p; break; }
         }
         if (best == null) {
-            hasMissWeb = true;
-            missX = px + fx * 35f; missY = py + 22f; missZ = pz + fz * 35f; missT = 0.2f;
-            if (listener != null) {
-                listener.onSfxThwip();
-                listener.onToast("附近沒有夠高的大樓，往市中心方向試試！", 2000);
+            if (py > 75f) {
+                hasMissWeb = true;
+                missX = px + fx * 35f; missY = py + 22f; missZ = pz + fz * 35f; missT = 0.2f;
+                if (listener != null) {
+                    listener.onSfxThwip();
+                    listener.onToast("你已經比大樓還高了，先往下跳再射絲！", 2000);
+                }
+                return false;
             }
-            return false;
+            // 矮房子區沒有高樓可黏：黏住上空，讓小朋友到哪裡都能盪
+            best = new float[]{px + fx * 24f, py + 27f, pz + fz * 24f};
         }
         return attachSwing(best[0], best[1], best[2], pointerId);
     }
@@ -592,47 +542,8 @@ public final class CityWorld {
 
     /* ---------- 射線偵測：直接點擊 3D 大樓射絲 ---------- */
     public float[] raycastBuilding(float ox, float oy, float oz, float dx, float dy, float dz) {
-        float bestT = WEB_RANGE + 30f;
-        float[] hit = null;
-        for (Building b : buildings) {
-            float t = intersectAABB(ox, oy, oz, dx, dy, dz,
-                b.x - b.w * 0.5f, 0f, b.z - b.d * 0.5f,
-                b.x + b.w * 0.5f, b.h, b.z + b.d * 0.5f);
-            if (t > 2f && t < bestT) {
-                bestT = t;
-                hit = new float[]{ox + dx * t, oy + dy * t, oz + dz * t};
-            }
-            if (b.hasSetback) {
-                float t2 = intersectAABB(ox, oy, oz, dx, dy, dz,
-                    b.x - b.sbW * 0.5f, b.h, b.z - b.sbD * 0.5f,
-                    b.x + b.sbW * 0.5f, b.topH, b.z + b.sbD * 0.5f);
-                if (t2 > 2f && t2 < bestT) {
-                    bestT = t2;
-                    hit = new float[]{ox + dx * t2, oy + dy * t2, oz + dz * t2};
-                }
-            }
-        }
-        return hit;
-    }
-
-    private static float intersectAABB(float ox, float oy, float oz, float dx, float dy, float dz,
-                                       float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
-        float tmin = 0f, tmax = 1e9f;
-        float[] o = {ox, oy, oz}, d = {dx, dy, dz}, mn = {minX, minY, minZ}, mx = {maxX, maxY, maxZ};
-        for (int i = 0; i < 3; i++) {
-            if (Math.abs(d[i]) < 1e-6f) {
-                if (o[i] < mn[i] || o[i] > mx[i]) return -1f;
-            } else {
-                float inv = 1f / d[i];
-                float t1 = (mn[i] - o[i]) * inv;
-                float t2 = (mx[i] - o[i]) * inv;
-                if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
-                tmin = Math.max(tmin, t1);
-                tmax = Math.min(tmax, t2);
-                if (tmin > tmax) return -1f;
-            }
-        }
-        return tmin;
+        float t = map.raycast(ox, oy, oz, dx, dy, dz, WEB_RANGE + 30f);
+        return t > 2f ? new float[]{ox + dx * t, oy + dy * t, oz + dz * t} : null;
     }
 
     private void updateZipTarget() {
@@ -640,23 +551,28 @@ public final class CityWorld {
         float fx = (float) (-Math.sin(camYaw) * Math.cos(camPitch));
         float fy = (float) Math.sin(camPitch);
         float fz = (float) (-Math.cos(camYaw) * Math.cos(camPitch));
-        float bestSc = 1e9f;
         boolean found = false;
-        for (Building b : buildings) {
-            if (Math.abs(b.x - px) > ZIP_RANGE + 25f || Math.abs(b.z - pz) > ZIP_RANGE + 25f) continue;
-            for (float[] zp : b.zipPoints) {
+        int c = map.query(px - ZIP_RANGE, pz - ZIP_RANGE, px + ZIP_RANGE, pz + ZIP_RANGE);
+        float[][] top = new float[5][];
+        float[] sc5 = new float[5];
+        java.util.Arrays.fill(sc5, 1e9f);
+        for (int k = 0; k < c; k++) {
+            for (float[] zp : map.hits[k].zipPoints) {
                 float dx = zp[0] - px, dy = zp[1] - (py + 1.5f), dz = zp[2] - pz;
                 float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
                 if (dist < 12f || dist > ZIP_RANGE) continue;
                 float dot = (dx * fx + dy * fy + dz * fz) / dist;
                 if (dot < 0.78f) continue;
-                float sc = (1f - dot) * 140f + dist * 0.45f;
-                if (sc < bestSc) {
-                    bestSc = sc;
-                    ztX = zp[0]; ztY = zp[1]; ztZ = zp[2];
-                    found = true;
-                }
+                float sc = (1f - dot) * 140f + dist * 0.45f - zp[1] * 0.35f;
+                float[] pt = zp;
+                for (int q = 0; q < 5; q++) if (sc < sc5[q]) { float ts = sc5[q]; float[] tp = top[q]; sc5[q] = sc; top[q] = pt; sc = ts; pt = tp; if (pt == null) break; }
             }
+        }
+        for (float[] zp : top) {
+            if (zp == null || map.blocked(px, py + 1.5f, pz, zp[0], zp[1] + 1.2f, zp[2])) continue;
+            ztX = zp[0]; ztY = zp[1]; ztZ = zp[2];
+            found = true;
+            break;
         }
         hasZipTarget = found;
     }
@@ -671,7 +587,7 @@ public final class CityWorld {
         if (pointLaunchWindow > 0f) pointLaunchWindow = Math.max(0f, pointLaunchWindow - DT);
         if (hasMissWeb) { missT -= DT; if (missT <= 0f) hasMissWeb = false; }
 
-        float prevY = py;
+        float prevY = py, prevX = px, prevZ = pz;
         float prevYaw = yaw;
         float fx = (float) -Math.sin(camYaw), fz = (float) -Math.cos(camYaw);
         float rx = (float) Math.cos(camYaw), rz = (float) -Math.sin(camYaw);
@@ -779,8 +695,10 @@ public final class CityWorld {
         if (Math.abs(px) > CITY_LIMIT) { px = Math.signum(px) * CITY_LIMIT; vx = -Math.signum(px) * Math.max(10f, Math.abs(vx) * 0.6f); }
         if (Math.abs(pz) > CITY_LIMIT) { pz = Math.signum(pz) * CITY_LIMIT; vz = -Math.signum(pz) * Math.max(10f, Math.abs(vz) * 0.6f); }
 
-        resolveBuildings(prevY);
-        updateZipTarget();
+        resolveBuildings(prevX, prevY, prevZ);
+        tick++;
+        if (tick % 6 == 0 || zipping) updateZipTarget();
+        if (tick % 15 == 0) updateGuide();
 
         float totalSpd = (float) Math.sqrt(vx * vx + vy * vy + vz * vz);
         if (totalSpd > maxSpeed) maxSpeed = totalSpd;
@@ -789,7 +707,7 @@ public final class CityWorld {
         for (HoloRing r : rings) {
             if (r.collected) continue;
             float d = (float) Math.sqrt((px - r.x) * (px - r.x) + (py + 0.9f - r.y) * (py + 0.9f - r.y) + (pz - r.z) * (pz - r.z));
-            if (d < 5.6f) {
+            if (d < 7.5f) {
                 r.collected = true;
                 ringsGot++;
                 combo++;
@@ -816,54 +734,61 @@ public final class CityWorld {
         stepAmbient();
     }
 
-    private void resolveBuildings(float prevY) {
+    private void resolveBuildings(float prevX, float prevY, float prevZ) {
         float R = 0.55f;
-        boolean landed = false;
-        Building hitB = null;
+        CityMap.Solid hitB = null, floor = null;
         float hitNx = 0f, hitNz = 0f;
 
-        for (Building b : buildings) {
-            float hw = b.w * 0.5f + R, hd = b.d * 0.5f + R;
-            if (Math.abs(px - b.x) > hw || Math.abs(pz - b.z) > hd) continue;
+        // 1. 腳下的屋頂（取最高的）
+        int c = map.query(px - 2f, pz - 2f, px + 2f, pz + 2f);
+        if (vy <= 0.5f && !swinging && !zipping) {
+            for (int k = 0; k < c; k++) {
+                CityMap.Solid b = map.hits[k];
+                if (py > b.h + 0.35f || prevY < b.h - 1.2f || (floor != null && b.h <= floor.h)) continue;
+                if (b.contains(px, pz)) floor = b;
+                else { b.nearest(px, pz, nearOut); if (nearOut[4] < R * 0.6f) floor = b; }
+            }
+        }
+        boolean landed = floor != null;
+        if (landed) {
+            if (!grounded && vy < -10f) {
+                landSquash = clamp(-vy / 22f, 0.35f, 1.0f);
+                if (listener != null) listener.onSfxLand(landSquash);
+            }
+            py = floor.h; vy = 0f;
+            grounded = true; onBuilding = floor; wallRunning = false;
+        }
 
-            if (py <= b.h + 0.35f && prevY >= b.h - 1.2f && vy <= 0.5f && !swinging) {
-                if (!grounded && vy < -10f) {
-                    landSquash = clamp(-vy / 22f, 0.35f, 1.0f);
-                    if (listener != null) listener.onSfxLand(landSquash);
-                }
-                py = b.h; vy = 0f;
-                grounded = true; onBuilding = b; wallRunning = false;
-                landed = true;
-                continue;
+        // 2. 牆壁：推回外側
+        for (int pass = 0; pass < 3; pass++) {
+            boolean moved = false;
+            for (int k = 0; k < c; k++) {
+                CityMap.Solid b = map.hits[k];
+                if (py >= b.h - 0.4f || py + 1.6f <= b.base) continue;
+                boolean in = b.contains(px, pz);
+                b.nearest(px, pz, nearOut);
+                if (!in && nearOut[4] >= R) continue;
+                float nx = nearOut[2], nz = nearOut[3];
+                if (!in && nearOut[4] > 0.01f) { nx = (px - nearOut[0]) / nearOut[4]; nz = (pz - nearOut[1]) / nearOut[4]; }
+                px = nearOut[0] + nx * (R + 0.002f); pz = nearOut[1] + nz * (R + 0.002f);
+                float vn = vx * nx + vz * nz;
+                if (vn < 0f) { vx -= vn * nx * 1.15f; vz -= vn * nz * 1.15f; }
+                hitNx = nx; hitNz = nz; hitB = b; moved = true;
             }
-            if (py < b.h - 0.4f) {
-                float dx = px - b.x, dz = pz - b.z;
-                float penX = hw - Math.abs(dx), penZ = hd - Math.abs(dz);
-                if (penX < penZ) {
-                    hitNx = dx >= 0 ? 1f : -1f; hitNz = 0f;
-                    px = b.x + hitNx * hw;
-                    if (vx * hitNx < 0) vx *= -0.15f;
-                } else {
-                    hitNx = 0f; hitNz = dz >= 0 ? 1f : -1f;
-                    pz = b.z + hitNz * hd;
-                    if (vz * hitNz < 0) vz *= -0.15f;
-                }
-                hitB = b;
+            if (!moved) break;
+        }
+        // 3. 夾在相連的建築之間：退回上一個位置；真的卡在裡面就放到屋頂上
+        if (hitB != null && insideAny()) {
+            px = prevX; pz = prevZ; vx *= 0.3f; vz *= 0.3f;
+            CityMap.Solid top = null;
+            c = map.query(px, pz, px, pz);
+            for (int k = 0; k < c; k++) {
+                CityMap.Solid b = map.hits[k];
+                if (py < b.h - 0.4f && py + 1.6f > b.base && b.contains(px, pz) && (top == null || b.h > top.h)) top = b;
             }
-            if (b.hasSetback && py >= b.h - 0.5f) {
-                float shw = b.sbW * 0.5f + R, shd = b.sbD * 0.5f + R;
-                if (Math.abs(px - b.x) < shw && Math.abs(pz - b.z) < shd) {
-                    if (py <= b.topH + 0.35f && prevY >= b.topH - 1.2f && vy <= 0.5f && !swinging) {
-                        py = b.topH; vy = 0f; grounded = true; onBuilding = b; wallRunning = false; landed = true;
-                    } else if (py < b.topH - 0.4f) {
-                        float dx = px - b.x, dz = pz - b.z;
-                        if (shw - Math.abs(dx) < shd - Math.abs(dz)) {
-                            float nx = dx >= 0 ? 1f : -1f; px = b.x + nx * shw; if (vx * nx < 0) vx = 0f;
-                        } else {
-                            float nz = dz >= 0 ? 1f : -1f; pz = b.z + nz * shd; if (vz * nz < 0) vz = 0f;
-                        }
-                    }
-                }
+            if (top != null) {
+                py = top.h; vy = 0f; swinging = false; zipping = false; wallRunning = false;
+                grounded = true; landed = true; onBuilding = top; hitB = null;
             }
         }
 
@@ -888,36 +813,26 @@ public final class CityWorld {
         if (!landed && grounded) { grounded = false; onBuilding = null; }
     }
 
+    private boolean insideAny() {
+        int c = map.query(px, pz, px, pz);
+        for (int k = 0; k < c; k++) {
+            CityMap.Solid b = map.hits[k];
+            if (py < b.h - 0.4f && py + 1.6f > b.base && b.contains(px, pz)) return true;
+        }
+        return false;
+    }
+
+    /** 鏡頭不穿牆：回傳從 a 看向 b 可用的比例 */
+    public float cameraClip(float ax, float ay, float az, float bx, float by, float bz) {
+        float dx = bx - ax, dy = by - ay, dz = bz - az, l = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (l < 0.1f) return 1f;
+        float t = map.raycast(ax, ay, az, dx / l, dy / l, dz / l, l + 0.5f);
+        return t < 0f ? 1f : clamp((t - 0.5f) / l, 0.12f, 1f);
+    }
+
     public void stepAmbient() {
-        // 更新街道車流 + 輪胎滾動與警燈閃爍相位
-        for (Car c : cars) {
-            c.wheelSpin += c.speed * DT * 145f;
-            c.sirenPhase += DT * 9.5f;
-            if (c.axisX) {
-                c.x += c.dir * c.speed * DT;
-                if (Math.abs(c.x) > CITY_LIMIT) c.x = -c.dir * CITY_LIMIT;
-            } else {
-                c.z += c.dir * c.speed * DT;
-                if (Math.abs(c.z) > CITY_LIMIT) c.z = -c.dir * CITY_LIMIT;
-            }
-        }
-        // 更新人行道漫步行人（自然走動＋偶爾在街角短暫駐足張望）
-        for (Pedestrian ped : pedestrians) {
-            if (ped.pauseTimer > 0f) {
-                ped.pauseTimer -= DT;
-                continue;
-            }
-            ped.walkPhase += ped.speed * DT * 4.6f;
-            if (ped.alongX) {
-                ped.x += ped.dirX * ped.speed * DT;
-                if (ped.x < ped.minCoord) { ped.x = ped.minCoord; ped.dirX = 1f; ped.pauseTimer = 0.7f; }
-                else if (ped.x > ped.maxCoord) { ped.x = ped.maxCoord; ped.dirX = -1f; ped.pauseTimer = 0.7f; }
-            } else {
-                ped.z += ped.dirZ * ped.speed * DT;
-                if (ped.z < ped.minCoord) { ped.z = ped.minCoord; ped.dirZ = 1f; ped.pauseTimer = 0.7f; }
-                else if (ped.z > ped.maxCoord) { ped.z = ped.maxCoord; ped.dirZ = -1f; ped.pauseTimer = 0.7f; }
-            }
-        }
+        for (Car c : cars) stepCar(c);
+        for (Pedestrian p : pedestrians) stepPed(p);
         // 更新粒子
         for (int i = particles.size() - 1; i >= 0; i--) {
             Particle p = particles.get(i);

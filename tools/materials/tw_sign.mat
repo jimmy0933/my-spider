@@ -1,0 +1,2 @@
+material { name : tw_sign, shadingModel : lit, requires : [ uv0, tangents ], parameters : [ { type : sampler2d, name : albedoMap }, { type : float, name : glow } ] }
+fragment { void material(inout MaterialInputs m) { prepareMaterial(m); vec3 t = texture(materialParams_albedoMap, getUV0()).rgb; m.baseColor.rgb = t * 0.9; m.roughness = 0.45; m.metallic = 0.0; m.emissive = vec4(t * materialParams.glow, 0.0); } }

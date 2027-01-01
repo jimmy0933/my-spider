@@ -5,22 +5,20 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.LinearGradient;
-import android.graphics.Paint;
-import android.graphics.Shader;
 import android.opengl.Matrix;
 import android.view.Choreographer;
 import android.view.Display;
 import android.view.Surface;
 import android.view.SurfaceView;
 
+import com.google.android.filament.Box;
 import com.google.android.filament.Camera;
 import com.google.android.filament.ColorGrading;
 import com.google.android.filament.Colors;
 import com.google.android.filament.Engine;
 import com.google.android.filament.EntityManager;
+import com.google.android.filament.IndexBuffer;
 import com.google.android.filament.IndirectLight;
 import com.google.android.filament.LightManager;
 import com.google.android.filament.Material;
@@ -34,6 +32,7 @@ import com.google.android.filament.Texture;
 import com.google.android.filament.TextureSampler;
 import com.google.android.filament.ToneMapper;
 import com.google.android.filament.TransformManager;
+import com.google.android.filament.VertexBuffer;
 import com.google.android.filament.View;
 import com.google.android.filament.Viewport;
 import com.google.android.filament.android.DisplayHelper;
@@ -53,22 +52,20 @@ import com.jimmy.spider.filament.FilamentMeshBuilder.BuiltMesh;
 import com.jimmy.spider.game.CityWorld;
 import com.jimmy.spider.game.SoundEngine;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Random;
 
 /**
- * Google Filament 1.70.0 AAA 原生 PBR 渲染器：
- * - 360° PolyHaven CC0 HDRI IBL + 天空盒 (.ktx)
- * - 3-Cascade 2048px 動態軟陰影 (CSM) + 螢幕空間接觸陰影 + SSAO + 4x MSAA + FXAA + HDR Bloom + ACES
- * - 自訂 .filamat 著色器：摩天樓 3D Ray-Box Interior Mapping 室內視差、微細節掃描柏油路面與濕地倒影、動態波光河面
- * - 內建真實 .glb 模型與動作捕捉骨骼：49k 三角面蜘蛛人（9 套動畫 + 手腕實體射絲）、4 種平民行人、
- *   6 種 Clearcoat 寫實車輛（含轉動車輪與 NYPD 警燈）、PolyHaven 攝影測量街燈/消防栓/垃圾桶/長椅/有機街樹。
+ * Google Filament 1.70.0 PBR 渲染器（台北市中山區）：
+ * - 360° HDRI IBL + 天空盒、動態陰影、SSAO、Bloom、ACES
+ * - 城市網格由 tools/city 依 OpenStreetMap 預先產生，依區塊剔除；招牌、機車、路燈等細節只在靠近時顯示
+ * - 分段載入（不卡住載入畫面）與自動降畫質（跑不順時逐級關閉效果）
  */
 public final class FilamentCityRenderer implements CityViewport, Choreographer.FrameCallback {
     static {
@@ -77,8 +74,8 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     }
 
     private static final String[] ENV_PREFIX = {"day", "sunset", "night"};
-    private static final float[] IBL_INTENSITY = {30000f, 24000f, 12500f};
-    private static final float[] SUN_INTENSITY = {92000f, 76000f, 14000f};
+    private static final float[] IBL_INTENSITY = {47000f, 46000f, 27000f};
+    private static final float[] SUN_INTENSITY = {92000f, 98000f, 16000f};
     private static final float[][] SUN_COLOR = {
         {1.0f, 0.96f, 0.89f},
         {1.0f, 0.62f, 0.34f},
@@ -90,14 +87,15 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         {0.82f, -0.26f, 0.51f},
         {-0.48f, -0.74f, 0.46f}
     };
-    private static final float[] EMI_STRENGTH = {0.35f, 2.25f, 4.80f};
-    private static final float[] BLOOM_STRENGTH = {0.14f, 0.26f, 0.38f};
-    private static final float[] FOG_DENSITY = {0.0014f, 0.0022f, 0.0024f};
-    private static final float[] FOG_DIST = {95f, 75f, 65f};
-    private static final float[] WATER_R = {0.04f, 0.09f, 0.02f};
-    private static final float[] WATER_G = {0.12f, 0.11f, 0.04f};
-    private static final float[] WATER_B = {0.20f, 0.16f, 0.10f};
-    private static final float[] WETNESS = {0.22f, 0.45f, 0.72f};
+    private static final float[] WINDOW_GLOW = {0.0f, 0.75f, 1.7f};
+    private static final float[] WINDOW_LIT = {0.0f, 0.34f, 0.48f};
+    private static final float[] SHOP_GLOW = {0.10f, 0.75f, 1.35f};
+    private static final float[] SIGN_GLOW = {0.02f, 0.55f, 1.15f};
+    private static final float[] LAMP_GLOW = {0.0f, 3.0f, 5.0f};
+    private static final float[] BLOOM_STRENGTH = {0.10f, 0.18f, 0.26f};
+    private static final float[] FOG_DENSITY = {0.00042f, 0.00060f, 0.00050f};
+    private static final float[] FOG_DIST = {140f, 110f, 120f};
+    private static final float[] WETNESS = {0.15f, 0.45f, 0.95f};
 
     // Spider-Man animation indices matching build_spiderman.py
     private static final int ANIM_IDLE = 0;
@@ -146,38 +144,35 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     private int heroFillLight = 0;
 
     // Custom .filamat materials
-    private Material matSkyscraper, matGround, matPbr, matWater, matFx;
-    private MaterialInstance miGround, miWater, miWeb, miAnchorGlow, miRing, miBeacon, miLampBulb;
-    private MaterialInstance miRedLight, miGreenLight, miCrownCyan, miCrownAmber, miCrownPink;
-    private MaterialInstance miConcrete, miDarkMetal, miSteel, miWood, miGrass, miGranite, miStorefront, miHelipad, miBridgeDeck, miBridgeGlow;
-    private final MaterialInstance[] miBillboards = new MaterialInstance[4];
-    private final MaterialInstance[] miHorizon = new MaterialInstance[6];
+    private Material matFacade, matSolid, matGround, matSign, matPbr, matFx;
+    private MaterialInstance miSolid, miGround, miSign, miWeb, miAnchorGlow, miRing, miDarkMetal;
+    /** 順序與 tools/city/build_city.py 的材質代號 0..7 相同 */
+    private static final String[] FACADES = {"apt", "balc", "tower", "office", "glass", "hotel", "shop", "blank"};
+    private static final int MAT_SHOP = 6, MAT_SOLID = 8, MAT_GROUND = 9, MAT_SIGN = 10;
+    private final MaterialInstance[] miFacade = new MaterialInstance[FACADES.length];
 
-    // Uploaded textures
     private Texture texWhite, texFlatNrm;
-    private final Texture[] texBldAlb = new Texture[6];
-    private final Texture[] texBldNrm = new Texture[6];
-    private final Texture[] texBldEmi = new Texture[6];
-    private final Texture[] texBillboard = new Texture[4];
-    private Texture texRoadAlb, texRoadNrm, texAsphAlb, texAsphNrm, texAsphRgh;
-    private Texture texRoofAlb, texRoofNrm, texStoreAlb, texHelipad;
     private final ArrayList<Texture> allTextures = new ArrayList<>();
     private final ArrayList<MaterialInstance> allMatInst = new ArrayList<>();
     private final HashSet<Integer> meshEntities = new HashSet<>();
 
     // Shared procedural geometry
-    private BuiltMesh meshBox, meshCyl, meshCone, meshRing, meshPlane, meshWaterPlane;
+    private BuiltMesh meshBox, meshCyl, meshCone, meshRing, meshScooter;
     private final ArrayList<BuiltMesh> cityMeshes = new ArrayList<>();
     private final ArrayList<Integer> cityEntities = new ArrayList<>();
     private final ArrayList<Integer> ringEntities = new ArrayList<>();
     private final ArrayList<Integer> particleEntities = new ArrayList<>();
-    private final ArrayList<Integer> beaconEntities = new ArrayList<>();
-    private final ArrayList<MaterialInstance> buildingMatInsts = new ArrayList<>();
+
+    /** 只在靠近時顯示的細節區塊 */
+    private static final class NearChunk { int ent; float x, z; boolean shown; }
+    private final ArrayList<NearChunk> nearChunks = new ArrayList<>();
+    private final ArrayList<Integer> scooterEntities = new ArrayList<>();
+    private FilamentInstance[] treeInsts;
+    private float propX = 1e9f, propZ = 1e9f;
 
     // Web & FX dynamic entities
     private int entWebMain, entWebLeft, entWebRight, entWebAnchor;
     private int entHeli0, entHeli0Rotor, entHeli1, entHeli1Rotor;
-    private int entFountainJet;
 
     // Real GLB assets
     private FilamentAsset heroAsset;
@@ -211,10 +206,11 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     private final PedPool[] pedPools = new PedPool[4];
 
     // Static instanced prop assets
-    private FilamentAsset treeAsset, lampAsset, hydrantAsset, trashAsset, benchAsset;
     private final ArrayList<FilamentAsset> allAssets = new ArrayList<>();
 
+    private int pedStart = 0;
     private static final class PedBinding {
+        int wait;
         CityWorld.Pedestrian ped;
         int poolIdx;
         int instIdx;
@@ -250,13 +246,66 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     private final float[] tmpVec = new float[4];
     private final float[] tmpVec2 = new float[4];
 
-    public FilamentCityRenderer(Activity activity, SurfaceView surfaceView, CityWorld world, SoundEngine sound) {
+    /** 在背景執行緒先讀好的檔案與解碼好的圖片 */
+    public static final class Preload {
+        final HashMap<String, ByteBuffer> files = new HashMap<>();
+        final HashMap<String, Bitmap> bitmaps = new HashMap<>();
+    }
+
+    public static Preload preload(AssetManager am) throws IOException {
+        Preload p = new Preload();
+        for (String dir : new String[]{"models", "materials"}) {
+            for (String f : am.list(dir)) p.files.put(dir + "/" + f, readDirect(am, dir + "/" + f));
+        }
+        p.files.put("city/city.bin", readDirect(am, "city/city.bin"));
+        for (String f : am.list("textures")) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inScaled = false;
+            o.inPremultiplied = false;              // alpha 是玻璃遮罩，不是透明度
+            try (InputStream is = am.open("textures/" + f)) { p.bitmaps.put("textures/" + f, BitmapFactory.decodeStream(is, null, o)); }
+        }
+        return p;
+    }
+
+    private Preload pre;
+    private int quality;
+    private int slowFrames, frameCount;
+    private float frameSum;
+    public interface QualityListener { void onQuality(int level); }
+    public QualityListener qualityListener;
+    public static final int STEPS = 8;
+
+    /** 分段載入，讓載入畫面能持續更新 */
+    public void loadStep(int i) {
+        switch (i) {
+            case 0: loadMaterialsAndTextures(); break;
+            case 1: initSharedGeometryAndDynamicEntities(); setupLights(); break;
+            case 2: initGltfPipeline(); loadHeroGlb(); break;
+            case 3: loadVehicles(); break;
+            case 4: loadPedestrians(); break;
+            case 5: loadTrees(); break;
+            case 6: loadCity(); break;
+            default:
+                rebuildCityScene();
+                applyEnvironmentForLevel(world.level);
+                applyQuality(quality);
+                pre = null;
+                loaded = true;
+        }
+    }
+
+    private boolean loaded = false;
+    public boolean isLoaded() { return loaded; }
+
+    public FilamentCityRenderer(Activity activity, SurfaceView surfaceView, CityWorld world, SoundEngine sound, Preload pre, int quality) {
         this.activity = activity;
         this.appContext = activity.getApplicationContext();
         this.assets = appContext.getAssets();
         this.surfaceView = surfaceView;
         this.world = world;
         this.sound = sound;
+        this.pre = pre;
+        this.quality = quality;
 
         // 城市物件很多，預設的 handle 記憶體會用完而改走較慢的系統配置
         Engine.Config cfg = new Engine.Config();
@@ -302,15 +351,47 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         this.uiHelper.attachTo(surfaceView);
 
         setupQualityAndPostProcessing();
-        loadMaterialsAndTextures();
-        initSharedGeometryAndDynamicEntities();
-        setupLights();
-        initGltfPipeline();
-        loadHeroGlb();
-        loadVehicleAndPedPools();
-        loadStaticPropAssets();
-        rebuildCityScene();
-        applyEnvironmentForLevel(world.level);
+    }
+
+    /** 0 = 全開；數字越大效果越少 */
+    private void applyQuality(int q) {
+        quality = q;
+        View.MultiSampleAntiAliasingOptions msaa = view.getMultiSampleAntiAliasingOptions();
+        msaa.enabled = q == 0;
+        view.setMultiSampleAntiAliasingOptions(msaa);
+        View.AmbientOcclusionOptions ao = view.getAmbientOcclusionOptions();
+        ao.enabled = q <= 1;
+        view.setAmbientOcclusionOptions(ao);
+        View.BloomOptions bloom = view.getBloomOptions();
+        bloom.enabled = q <= 2;
+        view.setBloomOptions(bloom);
+        View.DynamicResolutionOptions dr = view.getDynamicResolutionOptions();
+        float scale = q <= 1 ? 1f : q == 2 ? 0.75f : 0.6f;
+        dr.enabled = q >= 2;
+        dr.homogeneousScaling = true;
+        dr.minScale = scale;
+        dr.maxScale = scale;
+        dr.quality = View.QualityLevel.MEDIUM;
+        view.setDynamicResolutionOptions(dr);
+        view.setShadowingEnabled(q <= 2);
+        propX = 1e9f;
+    }
+
+    private float nearRange() { return quality == 0 ? 330f : quality == 1 ? 270f : quality == 2 ? 200f : 150f; }
+
+    /** 連續一段時間低於約 40 fps 就降一級 */
+    private void watchFrameRate(float rawDt) {
+        if (quality >= 3 || rawDt > 0.5f) return;
+        frameSum += rawDt;
+        if (++frameCount < 90) return;
+        float avg = frameSum / frameCount;
+        frameSum = 0f; frameCount = 0;
+        slowFrames = avg > 0.0255f ? slowFrames + 1 : 0;
+        if (slowFrames >= 2) {
+            slowFrames = 0;
+            applyQuality(quality + 1);
+            if (qualityListener != null) qualityListener.onQuality(quality);
+        }
     }
 
     private void setupQualityAndPostProcessing() {
@@ -331,8 +412,8 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         ao.enabled = true;
         ao.radius = 0.55f;
         ao.intensity = 1.15f;
-        ao.quality = View.QualityLevel.MEDIUM;
-        ao.upsampling = View.QualityLevel.HIGH;
+        ao.quality = View.QualityLevel.LOW;
+        ao.upsampling = View.QualityLevel.LOW;
         view.setAmbientOcclusionOptions(ao);
 
         // Soft PCF Shadows
@@ -366,7 +447,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         vig.enabled = true;
         vig.midPoint = 0.58f;
         vig.feather = 0.55f;
-        vig.color = new float[]{0f, 0f, 0f, 0.35f};
+        vig.color = new float[]{0f, 0f, 0f, 0.18f};
         view.setVignetteOptions(vig);
 
         // ACES Filmic Tone Mapping
@@ -383,105 +464,33 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     }
 
     private void loadMaterialsAndTextures() {
-        matSkyscraper = loadMaterial("materials/skyscraper_interior.filamat");
-        matGround = loadMaterial("materials/ground_pbr.filamat");
+        matFacade = loadMaterial("materials/tw_facade.filamat");
+        matSolid = loadMaterial("materials/tw_solid.filamat");
+        matGround = loadMaterial("materials/tw_ground.filamat");
+        matSign = loadMaterial("materials/tw_sign.filamat");
         matPbr = loadMaterial("materials/pbr_standard.filamat");
-        matWater = loadMaterial("materials/water_pbr.filamat");
         matFx = loadMaterial("materials/emissive_fx.filamat");
 
         texWhite = createSolidTexture(255, 255, 255, Texture.InternalFormat.SRGB8_A8);
         texFlatNrm = createSolidTexture(128, 128, 255, Texture.InternalFormat.RGBA8);
-
-        for (int i = 0; i < 6; i++) {
-            texBldAlb[i] = loadTexture("textures/bld_" + i + ".jpg", true);
-            texBldNrm[i] = loadTexture("textures/bld_" + i + "_nrm.jpg", false);
-            texBldEmi[i] = loadTexture("textures/bld_" + i + "_emi.jpg", true);
-        }
-        for (int i = 0; i < 4; i++) {
-            texBillboard[i] = loadTexture("textures/bb_" + i + ".jpg", true);
-        }
-        texRoadAlb = loadTexture("textures/road_alb.jpg", true);
-        texRoadNrm = loadTexture("textures/road_nrm.jpg", false);
-        texAsphAlb = loadTexture("textures/asphalt_detail_alb.jpg", true);
-        texAsphNrm = loadTexture("textures/asphalt_detail_nrm.jpg", false);
-        texAsphRgh = loadTexture("textures/asphalt_detail_rgh.jpg", false);
-        texRoofAlb = loadTexture("textures/roof_alb.jpg", true);
-        texRoofNrm = loadTexture("textures/roof_nrm.jpg", false);
-        texStoreAlb = createStorefrontTexture();
-        texHelipad = createHelipadTexture();
-
         TextureSampler repS = makeSampler(TextureSampler.WrapMode.REPEAT);
-        TextureSampler clampS = makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE);
 
-        // Ground PBR material with PolyHaven photogrammetry asphalt detail
+        for (int i = 0; i < FACADES.length; i++) {
+            MaterialInstance mi = track(matFacade.createInstance());
+            mi.setParameter("albedoMap", loadTexture("textures/tw_" + FACADES[i] + ".png", true), repS);
+            mi.setParameter("normalMap", loadTexture("textures/tw_" + FACADES[i] + "_nrm.jpg", false), repS);
+            miFacade[i] = mi;
+        }
+        miSolid = track(matSolid.createInstance());
+        miSign = track(matSign.createInstance());
+        miSign.setParameter("albedoMap", loadTexture("textures/tw_signs.png", true), makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE));
         miGround = track(matGround.createInstance());
-        miGround.setParameter("macroAlbedo", texRoadAlb, repS);
-        miGround.setParameter("macroNormal", texRoadNrm, repS);
-        miGround.setParameter("detailAlbedo", texAsphAlb, repS);
-        miGround.setParameter("detailNormal", texAsphNrm, repS);
-        miGround.setParameter("detailRough", texAsphRgh, repS);
-        miGround.setParameter("detailScale", 0.30f);
-        miGround.setParameter("wetness", WETNESS[world.level]);
+        miGround.setParameter("detail", loadTexture("textures/asphalt_detail_alb.jpg", true), repS);
 
-        // Animated Water PBR
-        miWater = track(matWater.createInstance());
-        miWater.setParameter("deepColor", WATER_R[world.level], WATER_G[world.level], WATER_B[world.level]);
-        miWater.setParameter("time", 0f);
-        miWater.setParameter("waveScale", 0.22f);
-
-        // Emissive FX materials
         miWeb = makeFx(0.92f, 0.96f, 1.0f, 1.0f, 2.2f);
         miAnchorGlow = makeFx(0.88f, 0.96f, 1.0f, 1.0f, 4.5f);
         miRing = makeFx(0.14f, 0.78f, 1.0f, 1.0f, 5.2f);
-        miBeacon = makeFx(1.0f, 0.12f, 0.12f, 1.0f, 9.5f);
-        miLampBulb = makeFx(1.0f, 0.85f, 0.56f, 1.0f, 6.0f);
-        miRedLight = makeFx(1.0f, 0.14f, 0.12f, 1.0f, 6.5f);
-        miGreenLight = makeFx(0.12f, 1.0f, 0.44f, 1.0f, 6.5f);
-        miCrownCyan = makeFx(0.18f, 0.78f, 1.0f, 1.0f, 4.0f);
-        miCrownAmber = makeFx(1.0f, 0.72f, 0.26f, 1.0f, 4.0f);
-        miCrownPink = makeFx(1.0f, 0.26f, 0.46f, 1.0f, 4.0f);
-        miBridgeGlow = makeFx(1.0f, 0.84f, 0.48f, 1.0f, 3.6f);
-
-        // Architectural PBR materials
-        miConcrete = makePbr(0.46f, 0.48f, 0.52f, 0.84f, 0.04f, 0f, texRoofAlb, texRoofNrm, 1f, 1f, 0.2f, 0.2f);
         miDarkMetal = makePbr(0.18f, 0.20f, 0.24f, 0.36f, 0.82f, 0.2f, null, null, 0f, 0f, 1f, 1f);
-        miSteel = makePbr(0.62f, 0.67f, 0.74f, 0.28f, 0.90f, 0.25f, null, null, 0f, 0f, 1f, 1f);
-        miWood = makePbr(0.42f, 0.29f, 0.19f, 0.86f, 0.02f, 0f, null, null, 0f, 0f, 1f, 1f);
-        miGrass = makePbr(0.16f, 0.34f, 0.14f, 0.92f, 0.0f, 0f, null, null, 0f, 0f, 1f, 1f);
-        miGranite = makePbr(0.54f, 0.53f, 0.51f, 0.74f, 0.05f, 0f, null, null, 0f, 0f, 1f, 1f);
-        miBridgeDeck = makePbr(0.26f, 0.28f, 0.32f, 0.62f, 0.55f, 0f, null, null, 0f, 0f, 1f, 1f);
-        miStorefront = makePbr(0.88f, 0.90f, 0.94f, 0.22f, 0.38f, 0.65f, texStoreAlb, texFlatNrm, 1f, 0f, 1f, 1f);
-        miStorefront.setParameter("emissiveColor", 0.32f, 0.25f, 0.15f);
-        miHelipad = makePbr(1f, 1f, 1f, 0.82f, 0.05f, 0f, texHelipad, texFlatNrm, 1f, 0f, 1f, 1f);
-
-        for (int i = 0; i < 4; i++) {
-            MaterialInstance mi = track(matPbr.createInstance());
-            mi.setParameter("albedoMap", texBillboard[i], clampS);
-            mi.setParameter("normalMap", texFlatNrm, clampS);
-            mi.setParameter("baseColor", 1f, 1f, 1f, 1f);
-            mi.setParameter("useAlbedoMap", 1f);
-            mi.setParameter("useNormalMap", 0f);
-            mi.setParameter("roughness", 0.22f);
-            mi.setParameter("metallic", 0.08f);
-            mi.setParameter("clearCoat", 0.35f);
-            mi.setParameter("emissiveColor", 0.9f, 0.9f, 0.95f);
-            mi.setParameter("uvScale", 1f, 1f);
-            miBillboards[i] = mi;
-        }
-        for (int i = 0; i < 6; i++) {
-            MaterialInstance mi = track(matSkyscraper.createInstance());
-            mi.setParameter("albedoMap", texBldAlb[i], repS);
-            mi.setParameter("normalMap", texBldNrm[i], repS);
-            mi.setParameter("emissiveMap", texBldEmi[i], repS);
-            mi.setParameter("tintColor", 0.88f, 0.90f, 0.95f);
-            mi.setParameter("baseRoughness", i <= 2 ? 0.28f : 0.72f);
-            mi.setParameter("baseMetallic", i <= 2 ? 0.58f : 0.08f);
-            mi.setParameter("emissiveStrength", EMI_STRENGTH[world.level] * 0.85f);
-            mi.setParameter("interiorSeed", i * 3.1f + 0.5f);
-            mi.setParameter("glassThreshold", i <= 2 ? 0.16f : 0.44f);
-            mi.setParameter("roomFreq", 4f, 6f);
-            miHorizon[i] = mi;
-        }
     }
 
     private MaterialInstance makeFx(float r, float g, float b, float a, float intensity) {
@@ -514,23 +523,6 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         meshCyl = FilamentMeshBuilder.createCylinder(engine, 12, 0.5f, 0.5f, 1.0f);
         meshCone = FilamentMeshBuilder.createCylinder(engine, 12, 0.02f, 0.5f, 1.0f);
         meshRing = FilamentMeshBuilder.createTorus(engine, 3.2f, 0.34f, 28, 12);
-        float gSize = (CityWorld.GRID_HALF * 2 + 2) * CityWorld.BLOCK;
-        meshPlane = FilamentMeshBuilder.createPlane(engine, gSize * 0.5f, CityWorld.GRID_HALF * 2 + 2);
-        meshWaterPlane = FilamentMeshBuilder.createPlane(engine, 900f, 40f);
-
-        // Permanent ground & river entities
-        int gEnt = createMeshEntity(meshPlane, miGround, false, true);
-        setTransformTRS(gEnt, 0f, 0f, 0f, 0f, 1f, 1f, 1f);
-        scene.addEntity(gEnt);
-
-        int slabEnt = createMeshEntity(meshBox, miGranite, false, true);
-        setTransformTRS(slabEnt, 0f, -1.6f, 0f, 0f, gSize + 6f, 3.0f, gSize + 6f);
-        scene.addEntity(slabEnt);
-
-        int wEnt = createMeshEntity(meshWaterPlane, miWater, false, false);
-        setTransformTRS(wEnt, 0f, -2.5f, 0f, 0f, 1f, 1f, 1f);
-        scene.addEntity(wEnt);
-
         // Web line entities (hidden until swinging/zipping)
         entWebMain = createMeshEntity(meshCyl, miWeb, false, false);
         entWebLeft = createMeshEntity(meshCyl, miWeb, false, false);
@@ -541,10 +533,6 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         scene.addEntity(entWebRight);
         scene.addEntity(entWebAnchor);
         hideEntity(entWebMain); hideEntity(entWebLeft); hideEntity(entWebRight); hideEntity(entWebAnchor);
-
-        // Central plaza fountain animated water jet
-        entFountainJet = createMeshEntity(meshCyl, miAnchorGlow, false, false);
-        scene.addEntity(entFountainJet);
 
         // Patrol helicopters
         entHeli0 = createMeshEntity(meshBox, miDarkMetal, false, false);
@@ -572,8 +560,8 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         so.shadowFar = 260f;
         so.stable = true;
         so.screenSpaceContactShadows = true;
-        so.constantBias = 0.002f;
-        so.normalBias = 1.2f;
+        so.constantBias = 0.01f;
+        so.normalBias = 1.7f;
 
         new LightManager.Builder(LightManager.Type.SUN)
             .color(SUN_COLOR[world.level][0], SUN_COLOR[world.level][1], SUN_COLOR[world.level][2])
@@ -633,13 +621,12 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         scene.addEntities(heroAsset.getEntities());
     }
 
-    private void loadVehicleAndPedPools() {
-        // Count max needed cars per type across CityWorld (72 cars total)
+    private void loadVehicles() {
         String[] carFiles = {
             "models/car_sedan.glb", "models/car_taxi.glb", "models/car_suv.glb",
             "models/car_police.glb", "models/car_bus.glb", "models/car_truck.glb"
         };
-        int[] carCaps = {24, 16, 20, 10, 10, 10};
+        int[] carCaps = {12, 16, 12, 5, 5, 5};
         String[] wheelNames = {"Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"};
 
         for (int t = 0; t < 6; t++) {
@@ -678,9 +665,11 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             vehiclePools[t] = pool;
         }
 
-        // 4 civilian skinned Mocap pedestrian pools (112 peds total)
+    }
+
+    private void loadPedestrians() {
         String[] pedFiles = {"models/ped_0.glb", "models/ped_1.glb", "models/ped_2.glb", "models/ped_3.glb"};
-        int pedCap = 36;
+        int pedCap = 14;
         for (int p = 0; p < 4; p++) {
             ByteBuffer buf = readAssetDirect(pedFiles[p]);
             if (buf == null) continue;
@@ -703,46 +692,85 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         }
     }
 
-    private void loadStaticPropAssets() {
-        treeAsset = loadInstancedProp("models/tree.glb", 44, (inst, i, rng) -> {
-            if (i < world.trees.size()) {
-                CityWorld.TreeProp tp = world.trees.get(i);
-                setTransformTRS(inst.getRoot(), tp.x, 0f, tp.z, rng.nextFloat() * 360f, tp.scale, tp.scale, tp.scale);
-            } else {
-                setTransformTRS(inst.getRoot(), 0f, -200f, 0f, 0f, 0.01f, 0.01f, 0.01f);
+    /** 路樹只放在玩家附近，走遠了就把樹移到前面去 */
+    private void loadTrees() {
+        ArrayList<FilamentInstance> list = new ArrayList<>();
+        loadInstancedProp("models/tree.glb", 130, (inst, i, rng) -> {
+            setTransformTRS(inst.getRoot(), 0f, -200f, 0f, 0f, 0.01f, 0.01f, 0.01f);
+            list.add(inst);
+        });
+        treeInsts = list.toArray(new FilamentInstance[0]);
+    }
+
+    private void updateNearby() {
+        float dx = camX - propX, dz = camZ - propZ;
+        if (dx * dx + dz * dz < 20f * 20f) return;
+        propX = camX; propZ = camZ;
+        float range = nearRange();
+        for (NearChunk c : nearChunks) {
+            float cx = Math.max(0f, Math.abs(c.x - camX) - 120f), cz = Math.max(0f, Math.abs(c.z - camZ) - 120f);
+            boolean show = cx * cx + cz * cz < range * range * 0.3f;
+            if (show != c.shown) {
+                c.shown = show;
+                if (show) scene.addEntity(c.ent); else scene.removeEntity(c.ent);
             }
-        });
+        }
+        int n = 0;
+        for (float r = 60f; r <= 240f && n < treeInsts.length; r += 60f) {
+            for (float[] t : world.map.trees) {
+                float d = (float) Math.hypot(t[0] - camX, t[1] - camZ);
+                if (d >= r || d < r - 60f || n >= treeInsts.length) continue;
+                setTransformTRS(treeInsts[n++].getRoot(), t[0], 0f, t[1], (t[0] * 37f + t[1] * 13f) % 360f, t[2], t[2], t[2]);
+            }
+        }
+        for (; n < treeInsts.length; n++) setTransformTRS(treeInsts[n].getRoot(), 0f, -200f, 0f, 0f, 0.01f, 0.01f, 0.01f);
+    }
 
-        lampAsset = loadInstancedProp("models/street_lamp.glb", 49, (inst, i, rng) -> {
-            int gx = (i / 7) - 3;
-            int gz = (i % 7) - 3;
-            float lx = gx * CityWorld.BLOCK + 21.5f;
-            float lz = gz * CityWorld.BLOCK + 21.5f;
-            setTransformTRS(inst.getRoot(), lx, 0f, lz, (gx + gz) * 90f, 1f, 1f, 1f);
-        });
+    /** 讀入 tools/city 產生的網格：位置(float3) 切線(short4) UV(float2) 顏色(ubyte4) */
+    private void loadCity() {
+        ByteBuffer b = pre.files.get("city/city.bin");
+        b.order(ByteOrder.BIG_ENDIAN);
+        int n = b.getInt();
+        for (int i = 0; i < n; i++) {
+            int mat = b.get(), kind = b.get();
+            float x0 = b.getFloat(), y0 = b.getFloat(), z0 = b.getFloat(), x1 = b.getFloat(), y1 = b.getFloat(), z1 = b.getFloat();
+            int nv = b.getInt(), ni = b.getInt();
+            VertexBuffer vb = new VertexBuffer.Builder().vertexCount(nv).bufferCount(1)
+                .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 32)
+                .attribute(VertexBuffer.VertexAttribute.TANGENTS, 0, VertexBuffer.AttributeType.SHORT4, 12, 32).normalized(VertexBuffer.VertexAttribute.TANGENTS)
+                .attribute(VertexBuffer.VertexAttribute.UV0, 0, VertexBuffer.AttributeType.FLOAT2, 20, 32)
+                .attribute(VertexBuffer.VertexAttribute.COLOR, 0, VertexBuffer.AttributeType.UBYTE4, 28, 32).normalized(VertexBuffer.VertexAttribute.COLOR)
+                .build(engine);
+            vb.setBufferAt(engine, 0, take(b, nv * 32));
+            IndexBuffer ib = new IndexBuffer.Builder().indexCount(ni).bufferType(IndexBuffer.Builder.IndexType.UINT).build(engine);
+            ib.setBuffer(engine, take(b, ni * 4));
+            BuiltMesh m = new BuiltMesh(vb, ib, ni, new Box((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f,
+                Math.max(0.05f, (x1 - x0) * 0.5f), Math.max(0.05f, (y1 - y0) * 0.5f), Math.max(0.05f, (z1 - z0) * 0.5f)));
+            cityMeshes.add(m);
+            MaterialInstance mi = mat == MAT_SOLID ? miSolid : mat == MAT_GROUND ? miGround : mat == MAT_SIGN ? miSign : miFacade[mat];
+            if (kind == 4) { meshScooter = m; continue; }
+            int ent = createMeshEntity(m, mi, kind <= 1 && mat != MAT_GROUND && mat != MAT_SIGN, kind <= 1);
+            if (kind == 1) {
+                NearChunk c = new NearChunk();
+                c.ent = ent;
+                c.x = (float) Math.floor((x0 + x1) * 0.5f / 240f) * 240f + 120f;
+                c.z = (float) Math.floor((z0 + z1) * 0.5f / 240f) * 240f + 120f;
+                nearChunks.add(c);
+            } else scene.addEntity(ent);
+        }
+        for (int i = 0; i < 40; i++) {
+            int e = createMeshEntity(meshScooter, miSolid, true, true);
+            hideEntity(e);
+            scene.addEntity(e);
+            scooterEntities.add(e);
+        }
+    }
 
-        hydrantAsset = loadInstancedProp("models/hydrant.glb", 20, (inst, i, rng) -> {
-            int gx = (i % 5) - 2;
-            int gz = (i / 5) - 2;
-            setTransformTRS(inst.getRoot(), gx * CityWorld.BLOCK - 18.8f, 0f, gz * CityWorld.BLOCK + 18.8f,
-                rng.nextFloat() * 360f, 1.15f, 1.15f, 1.15f);
-        });
-
-        trashAsset = loadInstancedProp("models/trash_can.glb", 20, (inst, i, rng) -> {
-            int gx = (i % 5) - 2;
-            int gz = (i / 5) - 2;
-            setTransformTRS(inst.getRoot(), gx * CityWorld.BLOCK + 18.8f, 0f, gz * CityWorld.BLOCK - 18.8f,
-                rng.nextFloat() * 360f, 1.0f, 1.0f, 1.0f);
-        });
-
-        benchAsset = loadInstancedProp("models/bench.glb", 8, (inst, i, rng) -> {
-            float[][] pos = {
-                {-10, 0, -9, 0}, {10, 0, -9, 0}, {-10, 0, 9, 180}, {10, 0, 9, 180},
-                {-9, 0, -10, 90}, {-9, 0, 10, 90}, {9, 0, -10, -90}, {9, 0, 10, -90}
-            };
-            float[] p = pos[i % pos.length];
-            setTransformTRS(inst.getRoot(), p[0], p[1], p[2], p[3], 1.15f, 1.15f, 1.15f);
-        });
+    private static ByteBuffer take(ByteBuffer b, int len) {
+        ByteBuffer s = b.duplicate();
+        s.limit(b.position() + len);
+        b.position(b.position() + len);
+        return s.slice().order(ByteOrder.nativeOrder());
     }
 
     private interface PropPlacer {
@@ -773,11 +801,6 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         }
         cityEntities.clear();
         ringEntities.clear();
-        beaconEntities.clear();
-        for (BuiltMesh m : cityMeshes) m.destroy(engine);
-        cityMeshes.clear();
-        for (MaterialInstance mi : buildingMatInsts) engine.destroyMaterialInstance(mi);
-        buildingMatInsts.clear();
     }
 
     private void destroyEntity(int ent) {
@@ -788,185 +811,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
 
     private void rebuildCityScene() {
         clearCityScene();
-        Random r = new Random(90210);
-        TextureSampler repS = makeSampler(TextureSampler.WrapMode.REPEAT);
-
-        // 1. Central Plaza lawns & granite fountain basin
-        for (float sx : new float[]{-12f, 12f}) {
-            for (float sz : new float[]{-12f, 12f}) {
-                int e = createMeshEntity(meshBox, miGrass, false, true);
-                setTransformTRS(e, sx, 0.16f, sz, 0f, 11.5f, 0.32f, 11.5f);
-                addCityEnt(e);
-            }
-        }
-        int basin = createMeshEntity(meshCyl, miGranite, true, true);
-        setTransformTRS(basin, 0f, 0.45f, 0f, 0f, 12.4f, 0.9f, 12.4f);
-        addCityEnt(basin);
-        int pool = createMeshEntity(meshCyl, miWater, false, false);
-        setTransformTRS(pool, 0f, 0.80f, 0f, 0f, 10.6f, 0.14f, 10.6f);
-        addCityEnt(pool);
-
-        // 2. Manhattan Skyscrapers with 3D Interior Mapping Parallax + 3D architectural relief
-        MaterialInstance[] crowns = {miCrownCyan, miCrownAmber, miCrownPink};
-        float emiStr = EMI_STRENGTH[world.level];
-
-        for (CityWorld.Building b : world.buildings) {
-            MaterialInstance bMi = matSkyscraper.createInstance();
-            bMi.setParameter("albedoMap", texBldAlb[b.style], repS);
-            bMi.setParameter("normalMap", texBldNrm[b.style], repS);
-            bMi.setParameter("emissiveMap", texBldEmi[b.style], repS);
-            // Subtle architectural tint variation across blocks
-            float shade = 0.90f + ((b.id * 37) % 19) * 0.01f;
-            bMi.setParameter("tintColor", shade, shade * 0.99f, shade * 1.01f);
-            bMi.setParameter("baseRoughness", b.style <= 2 ? 0.24f : 0.72f);
-            bMi.setParameter("baseMetallic", b.style <= 2 ? 0.62f : 0.06f);
-            bMi.setParameter("emissiveStrength", emiStr);
-            bMi.setParameter("interiorSeed", b.id * 1.37f);
-            bMi.setParameter("glassThreshold", b.style <= 2 ? 0.16f : 0.42f);
-            bMi.setParameter("roomFreq", 4f, 6f);
-            buildingMatInsts.add(bMi);
-
-            FilamentMeshBuilder mbMain = new FilamentMeshBuilder();
-            mbMain.addTiledBox(0f, b.h * 0.5f, 0f, b.w, b.h, b.d, 16f, 22f, false);
-            BuiltMesh mainMesh = mbMain.build(engine);
-            cityMeshes.add(mainMesh);
-            int mainEnt = createMeshEntity(mainMesh, bMi, true, true);
-            setTransformTRS(mainEnt, b.x, 0f, b.z, 0f, 1f, 1f, 1f);
-            addCityEnt(mainEnt);
-
-            float topY = b.h, topW = b.w, topD = b.d;
-            if (b.hasSetback) {
-                FilamentMeshBuilder mbSb = new FilamentMeshBuilder();
-                mbSb.addTiledBox(0f, b.sbH * 0.5f, 0f, b.sbW, b.sbH, b.sbD, 16f, 22f, false);
-                BuiltMesh sbMesh = mbSb.build(engine);
-                cityMeshes.add(sbMesh);
-                int sbEnt = createMeshEntity(sbMesh, bMi, true, true);
-                setTransformTRS(sbEnt, b.x, b.h, b.z, 0f, 1f, 1f, 1f);
-                addCityEnt(sbEnt);
-                topY = b.topH; topW = b.sbW; topD = b.sbD;
-            }
-
-            // 3D Architectural Relief (Corner Pilasters, Belt Cornices, Ground Colonnade Podium)
-            FilamentMeshBuilder mbDet = new FilamentMeshBuilder();
-            float hw = b.w * 0.5f, hd = b.d * 0.5f;
-            float pw = 0.72f;
-            // 4 protruding vertical corner piers for genuine 3D facade depth & SSAO shadows
-            mbDet.addTiledBox(-hw, b.h * 0.5f, -hd, pw, b.h, pw, 8f, 8f, false);
-            mbDet.addTiledBox( hw, b.h * 0.5f, -hd, pw, b.h, pw, 8f, 8f, false);
-            mbDet.addTiledBox(-hw, b.h * 0.5f,  hd, pw, b.h, pw, 8f, 8f, false);
-            mbDet.addTiledBox( hw, b.h * 0.5f,  hd, pw, b.h, pw, 8f, 8f, false);
-            // Mid-height & roof cornice ledges
-            mbDet.addTiledBox(0f, b.h + 0.14f, 0f, b.w + 1.1f, 0.75f, b.d + 1.1f, 8f, 4f, true);
-            if (b.h > 40f) {
-                mbDet.addTiledBox(0f, 6.2f, 0f, b.w + 1.3f, 0.58f, b.d + 1.3f, 8f, 4f, true);
-                mbDet.addTiledBox(0f, b.h * 0.52f, 0f, b.w + 0.65f, 0.50f, b.d + 0.65f, 8f, 4f, true);
-            }
-            // Roof parapet walls
-            mbDet.addTiledBox(0f, b.h + 0.9f, hd - 0.35f, b.w + 0.4f, 1.3f, 0.7f, 6f, 4f, true);
-            mbDet.addTiledBox(0f, b.h + 0.9f, -hd + 0.35f, b.w + 0.4f, 1.3f, 0.7f, 6f, 4f, true);
-            mbDet.addTiledBox(hw - 0.35f, b.h + 0.9f, 0f, 0.7f, 1.3f, b.d + 0.4f, 6f, 4f, true);
-            mbDet.addTiledBox(-hw + 0.35f, b.h + 0.9f, 0f, 0.7f, 1.3f, b.d + 0.4f, 6f, 4f, true);
-            // HVAC & mechanical penthouse on non-helipad roofs
-            if (!b.helipad) {
-                mbDet.addTiledBox(topW * 0.16f, topY + 1.6f, -topD * 0.14f, topW * 0.30f, 3.2f, topD * 0.26f, 6f, 6f, true);
-                mbDet.addTiledBox(-topW * 0.18f, topY + 0.95f, -topD * 0.22f, 2.8f, 1.9f, 2.2f, 6f, 6f, true);
-            }
-            BuiltMesh detMesh = mbDet.build(engine);
-            cityMeshes.add(detMesh);
-            int detEnt = createMeshEntity(detMesh, miConcrete, true, true);
-            setTransformTRS(detEnt, b.x, 0f, b.z, 0f, 1f, 1f, 1f);
-            addCityEnt(detEnt);
-
-            // Ground-floor illuminated glass storefront podium
-            FilamentMeshBuilder mbPod = new FilamentMeshBuilder();
-            mbPod.addTiledBox(0f, 3.0f, 0f, b.w + 0.38f, 6.0f, b.d + 0.38f, 14f, 6f, false);
-            BuiltMesh podMesh = mbPod.build(engine);
-            cityMeshes.add(podMesh);
-            int podEnt = createMeshEntity(podMesh, miStorefront, false, true);
-            setTransformTRS(podEnt, b.x, 0f, b.z, 0f, 1f, 1f, 1f);
-            addCityEnt(podEnt);
-
-            // Crown LED trim on tall glass skyscrapers
-            if (b.style <= 2 && topY > 64f) {
-                int cEnt = createMeshEntity(meshBox, crowns[b.id % 3], false, false);
-                setTransformTRS(cEnt, b.x, topY + 0.28f, b.z, 0f, topW + 0.5f, 0.52f, topD + 0.5f);
-                addCityEnt(cEnt);
-            }
-            // Helipad decal
-            if (b.helipad) {
-                float ps = Math.min(topW, topD) * 0.62f;
-                int hEnt = createMeshEntity(meshBox, miHelipad, false, true);
-                setTransformTRS(hEnt, b.x, topY + 0.14f, b.z, 0f, ps, 0.18f, ps);
-                addCityEnt(hEnt);
-            }
-            // Classic NYC rooftop wooden water tower
-            if (b.waterTower) {
-                float wx = b.x - topW * 0.22f, wz = b.z + topD * 0.20f;
-                int tank = createMeshEntity(meshCyl, miWood, true, true);
-                setTransformTRS(tank, wx, topY + 4.4f, wz, 0f, 4.2f, 4.0f, 4.2f);
-                addCityEnt(tank);
-                int roof = createMeshEntity(meshCone, miDarkMetal, true, true);
-                setTransformTRS(roof, wx, topY + 7.2f, wz, 0f, 4.8f, 1.8f, 4.8f);
-                addCityEnt(roof);
-                int legs = createMeshEntity(meshBox, miDarkMetal, true, true);
-                setTransformTRS(legs, wx, topY + 1.2f, wz, 0f, 2.8f, 2.4f, 0.35f);
-                addCityEnt(legs);
-            }
-            // Illuminated rooftop billboard
-            if (b.billboard) {
-                float by = Math.min(b.h * 0.55f, 34f);
-                float bw = b.w * 0.62f, bh = 6.2f;
-                int frame = createMeshEntity(meshBox, miDarkMetal, false, true);
-                setTransformTRS(frame, b.x, by, b.z + hd + 0.22f, 0f, bw + 0.8f, bh + 0.8f, 0.38f);
-                addCityEnt(frame);
-                int bb = createMeshEntity(meshBox, miBillboards[b.billboardColor % 4], false, false);
-                setTransformTRS(bb, b.x, by, b.z + hd + 0.48f, 0f, bw, bh, 0.16f);
-                addCityEnt(bb);
-            }
-            // Architectural spire + blinking aviation beacon
-            if (b.spire > 0f) {
-                int sp = createMeshEntity(meshCyl, miSteel, true, false);
-                setTransformTRS(sp, b.x, topY + b.spire * 0.5f, b.z, 0f, 0.9f, b.spire, 0.9f);
-                addCityEnt(sp);
-                int bk = createMeshEntity(meshBox, miBeacon, false, false);
-                setTransformTRS(bk, b.x, topY + b.spire + 0.4f, b.z, 0f, 0.85f, 0.85f, 0.85f);
-                addCityEnt(bk);
-                beaconEntities.add(bk);
-            }
-        }
-
-        // 3. 360° Distant Skyline & Brooklyn Suspension Bridge
-        for (int i = 0; i < 64; i++) {
-            double ang = (i / 64.0) * Math.PI * 2.0 + (r.nextDouble() - 0.5) * 0.04;
-            float dist = 500f + r.nextFloat() * 140f;
-            float hw = 24f + r.nextFloat() * 26f;
-            float hd = 24f + r.nextFloat() * 26f;
-            float hh = 42f + r.nextFloat() * 105f;
-            int e = createMeshEntity(meshBox, miHorizon[r.nextInt(6)], false, false);
-            setTransformTRS(e, (float) Math.cos(ang) * dist, hh * 0.5f - 2.6f, (float) Math.sin(ang) * dist, 0f, hw, hh, hd);
-            addCityEnt(e);
-        }
-        float bz = -435f, deckY = 26f;
-        FilamentMeshBuilder mbBr = new FilamentMeshBuilder();
-        mbBr.addTiledBox(0f, deckY, bz, 560f, 3.8f, 16f, 20f, 4f, true);
-        for (float tx : new float[]{-125f, 125f}) {
-            mbBr.addTiledBox(tx, 46f, bz - 6.5f, 10f, 96f, 6f, 8f, 16f, true);
-            mbBr.addTiledBox(tx, 46f, bz + 6.5f, 10f, 96f, 6f, 8f, 16f, true);
-            mbBr.addTiledBox(tx, 86f, bz, 11f, 9f, 19f, 8f, 8f, true);
-            mbBr.addTiledBox(tx, 54f, bz, 10f, 6f, 18f, 8f, 8f, true);
-            addCable(mbBr, tx, 90f, bz + 6.5f, tx * 2.15f, deckY + 2f, bz + 6.5f);
-            addCable(mbBr, tx, 90f, bz - 6.5f, tx * 2.15f, deckY + 2f, bz - 6.5f);
-        }
-        addCable(mbBr, -125f, 90f, bz + 6.5f, 0f, deckY + 6f, bz + 6.5f);
-        addCable(mbBr, 125f, 90f, bz + 6.5f, 0f, deckY + 6f, bz + 6.5f);
-        BuiltMesh brMesh = mbBr.build(engine);
-        cityMeshes.add(brMesh);
-        addCityEnt(createMeshEntity(brMesh, miBridgeDeck, false, true));
-        int deckGlow = createMeshEntity(meshBox, miBridgeGlow, false, false);
-        setTransformTRS(deckGlow, 0f, deckY + 2.2f, bz + 7.6f, 0f, 540f, 0.7f, 0.55f);
-        addCityEnt(deckGlow);
-
-        // 4. Aerial HoloRing Checkpoints
+        // 高空光環
         for (CityWorld.HoloRing hr : world.rings) {
             int re = createMeshEntity(meshRing, miRing, false, false);
             setTransformTRS(re, hr.x, hr.y, hr.z, (float) Math.toDegrees(hr.rotY), 1f, 1f, 1f);
@@ -979,13 +824,6 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         needRebuildCity = false;
     }
 
-    private void addCable(FilamentMeshBuilder mb, float ax, float ay, float az, float bx, float by, float bz) {
-        float dx = bx - ax, dy = by - ay;
-        float len = (float) Math.sqrt(dx * dx + dy * dy);
-        float angZ = (float) Math.atan2(dy, dx);
-        mb.addOrientedBox((ax + bx) * 0.5f, (ay + by) * 0.5f, (az + bz) * 0.5f, len, 1.15f, 1.15f, angZ);
-    }
-
     private void bindDynamicPools() {
         carBindings.clear();
         for (VehiclePool vp : vehiclePools) {
@@ -996,6 +834,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             }
         }
         for (CityWorld.Car c : world.cars) {
+            if (c.type == CityWorld.VEH_SCOOTER) continue;
             int t = Math.max(0, Math.min(5, c.type));
             VehiclePool vp = vehiclePools[t];
             if (vp == null || vp.used >= vp.instances.length) continue;
@@ -1067,7 +906,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         engine.getLightManager().setIntensity(sunInst, SUN_INTENSITY[lv]);
         engine.getLightManager().setDirection(sunInst, SUN_DIR[lv][0], SUN_DIR[lv][1], SUN_DIR[lv][2]);
 
-        // Update atmospheric fog, bloom, water, wetness, and skyscraper room glow
+        // 霧、光暈、路面濕度與夜間燈光
         View.FogOptions fog = view.getFogOptions();
         fog.distance = FOG_DIST[lv];
         fog.density = FOG_DENSITY[lv];
@@ -1077,20 +916,19 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         bloom.strength = BLOOM_STRENGTH[lv];
         view.setBloomOptions(bloom);
 
-        miGround.setParameter("wetness", WETNESS[lv]);
-        miWater.setParameter("deepColor", WATER_R[lv], WATER_G[lv], WATER_B[lv]);
-        for (MaterialInstance bmi : buildingMatInsts) bmi.setParameter("emissiveStrength", EMI_STRENGTH[lv]);
-        for (MaterialInstance hmi : miHorizon) hmi.setParameter("emissiveStrength", EMI_STRENGTH[lv] * 0.85f);
-
-        float storeEmi = lv == 0 ? 0.14f : (lv == 1 ? 0.95f : 1.9f);
-        miStorefront.setParameter("emissiveColor", storeEmi, storeEmi * 0.78f, storeEmi * 0.48f);
-        miLampBulb.setParameter("intensity", lv == 0 ? 0.8f : (lv == 1 ? 4.5f : 8.5f));
-        miBridgeGlow.setParameter("intensity", lv == 0 ? 0.6f : (lv == 1 ? 3.2f : 5.5f));
+        miGround.setParameter("wet", WETNESS[lv]);
+        miSolid.setParameter("glow", LAMP_GLOW[lv]);
+        miSign.setParameter("glow", SIGN_GLOW[lv]);
+        for (int i = 0; i < miFacade.length; i++) {
+            miFacade[i].setParameter("glow", i == MAT_SHOP ? SHOP_GLOW[lv] : WINDOW_GLOW[lv]);
+            miFacade[i].setParameter("litRatio", i == MAT_SHOP ? 2f : WINDOW_LIT[lv]);
+        }
     }
 
     public void onResume() {
         if (!isRunning && !destroyed) {
             isRunning = true;
+            frameSum = 0f; frameCount = 0;
             lastNs = System.nanoTime();
             Choreographer.getInstance().postFrameCallback(this);
         }
@@ -1109,14 +947,18 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         // 材質還被物件使用時就銷毀會中止 App，所以先移除地面、蛛絲、直升機等常駐物件
         for (int ent : meshEntities) destroyEntity(ent);
         meshEntities.clear();
-        for (int ent : new int[]{sunEntity, policeLightRed, policeLightBlue, heroFillLight}) destroyEntity(ent);
+        for (int ent : new int[]{sunEntity, policeLightRed, policeLightBlue, heroFillLight}) if (ent != 0) destroyEntity(ent);
         if (swapChain != null) { engine.destroySwapChain(swapChain); swapChain = null; }
-        for (FilamentAsset a : allAssets) assetLoader.destroyAsset(a);
-        allAssets.clear();
-        resourceLoader.destroy();
-        assetLoader.destroy();
-        materialProvider.destroyMaterials();
-        materialProvider.destroy();
+        for (BuiltMesh m : cityMeshes) m.destroy(engine);
+        cityMeshes.clear();
+        if (assetLoader != null) {
+            for (FilamentAsset a : allAssets) assetLoader.destroyAsset(a);
+            allAssets.clear();
+            resourceLoader.destroy();
+            assetLoader.destroy();
+            materialProvider.destroyMaterials();
+            materialProvider.destroy();
+        }
         if (curIbl != null) engine.destroyIndirectLight(curIbl);
         if (curIblTex != null) engine.destroyTexture(curIblTex);
         if (curSkybox != null) engine.destroySkybox(curSkybox);
@@ -1129,12 +971,11 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         if (meshCyl != null) meshCyl.destroy(engine);
         if (meshCone != null) meshCone.destroy(engine);
         if (meshRing != null) meshRing.destroy(engine);
-        if (meshPlane != null) meshPlane.destroy(engine);
-        if (meshWaterPlane != null) meshWaterPlane.destroy(engine);
-        if (matSkyscraper != null) engine.destroyMaterial(matSkyscraper);
+        if (matFacade != null) engine.destroyMaterial(matFacade);
+        if (matSolid != null) engine.destroyMaterial(matSolid);
+        if (matSign != null) engine.destroyMaterial(matSign);
         if (matGround != null) engine.destroyMaterial(matGround);
         if (matPbr != null) engine.destroyMaterial(matPbr);
-        if (matWater != null) engine.destroyMaterial(matWater);
         if (matFx != null) engine.destroyMaterial(matFx);
         if (colorGrading != null) engine.destroyColorGrading(colorGrading);
         engine.destroyRenderer(renderer);
@@ -1156,11 +997,13 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         if (!isRunning || destroyed) return;
         Choreographer.getInstance().postFrameCallback(this);
 
-        float dt = Math.min(0.05f, (frameTimeNanos - lastNs) * 1e-9f);
+        float rawDt = (frameTimeNanos - lastNs) * 1e-9f;
+        float dt = Math.min(0.05f, rawDt);
         if (dt < 0f) dt = 0.016f;
         lastNs = frameTimeNanos;
 
-        if (!uiHelper.isReadyToRender() || swapChain == null) return;
+        if (!loaded || !uiHelper.isReadyToRender() || swapChain == null) return;
+        watchFrameRate(rawDt);
 
         synchronized (world) {
             if (needRebuildCity) {
@@ -1216,13 +1059,12 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     private void updateCamera(boolean isTitle, float spd) {
         float desX, desY, desZ, lx, ly, lz, desFov;
         if (isTitle) {
-            float a = (float) Math.sin(world.time * 0.45f) * 0.40f - 0.30f;
-            desX = world.px + (float) Math.sin(a) * 4.1f;
-            desY = world.py + 1.52f + (float) Math.sin(world.time * 0.6f) * 0.14f;
-            desZ = world.pz - (float) Math.cos(a) * 4.1f;
-            lx = world.px + 0.55f;
-            ly = world.py + 0.92f;
-            lz = world.pz;
+            float a = world.titleYaw + (float) Math.sin(world.time * 0.25f) * 0.10f;
+            float fx = (float) -Math.sin(a), fz = (float) -Math.cos(a);
+            desX = world.px - fx * 3.7f; desY = world.py + 1.35f; desZ = world.pz - fz * 3.7f;
+            lx = world.px + fx * 4f + fz * 1.75f * 2.08f;         // 主角放在畫面右側
+            ly = world.py + 0.62f;
+            lz = world.pz + fz * 4f - fx * 1.75f * 2.08f;
             desFov = 46f;
         } else {
             float dist = 7.4f + CityWorld.clamp(spd * 0.12f, 0f, 4.6f);
@@ -1249,6 +1091,14 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             lookZ = CityWorld.lerp(lookZ, lz, 0.22f);
             curFov = CityWorld.lerp(curFov, desFov, 0.08f);
         }
+        // 鏡頭不要鑽進大樓裡
+        float hy = world.py + 1.5f;
+        float clip = world.cameraClip(world.px, hy, world.pz, camX, camY, camZ);
+        if (clip < 1f) {
+            camX = CityWorld.lerp(world.px, camX, clip);
+            camY = CityWorld.lerp(hy, camY, clip);
+            camZ = CityWorld.lerp(world.pz, camZ, clip);
+        }
         if (world.shake > 0.02f) {
             camX += ((float) Math.random() - 0.5f) * world.shake * 0.32f;
             camY += ((float) Math.random() - 0.5f) * world.shake * 0.32f;
@@ -1262,18 +1112,13 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
 
     private void updateCameraProjection() {
         double aspect = Math.max(0.5, (double) viewW / Math.max(1, viewH));
-        camera.setProjection(curFov, aspect, 0.3, 1200.0, Camera.Fov.VERTICAL);
-        Matrix.perspectiveM(projM, 0, curFov, (float) aspect, 0.3f, 1200f);
+        camera.setProjection(curFov, aspect, 0.3, 5000.0, Camera.Fov.VERTICAL);
+        Matrix.perspectiveM(projM, 0, curFov, (float) aspect, 0.3f, 5000f);
     }
 
     private void updateSceneDynamic(float dt, boolean isTitle, float spd) {
         TransformManager tm = engine.getTransformManager();
-        miWater.setParameter("time", world.time);
-
-        boolean blink = Math.sin(world.time * 4.5f) > 0.0;
-        for (int bk : beaconEntities) {
-            setEntityScaleOnly(bk, blink ? 0.9f : 0.01f);
-        }
+        updateNearby();
 
         // Open batch transform transaction for fast zero-stall mobile frame updates
         tm.openLocalTransformTransaction();
@@ -1286,7 +1131,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             int targetAnim;
             if (isTitle) {
                 targetAnim = ANIM_CROUCH;
-                yawDeg = 180f;
+                yawDeg = (float) Math.toDegrees(world.titleYaw) + 35f;   // 側身面向鏡頭
             } else if (world.swinging) {
                 targetAnim = world.webHand > 0 ? ANIM_SWING_R : ANIM_SWING_L;
                 pitchDeg = CityWorld.clamp(-world.vy * 1.15f, -22f, 24f);
@@ -1377,6 +1222,12 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         // 3. Vehicles (with real spinning wheel nodes + closest NYPD flashing siren light!)
         float bestCopDist = 140f * 140f;
         float copX = 0f, copZ = -1000f, copPhase = 0f;
+        int si = 0;
+        for (CityWorld.Car c : world.cars) {
+            if (c.type != CityWorld.VEH_SCOOTER || si >= scooterEntities.size()) continue;
+            setTransformTRS(scooterEntities.get(si++), c.x, c.y, c.z, (float) Math.toDegrees(c.heading), 1f, 1f, 1f);
+        }
+        for (; si < scooterEntities.size(); si++) hideEntity(scooterEntities.get(si));
         for (CarBinding cb : carBindings) {
             CityWorld.Car c = cb.car;
             VehiclePool vp = vehiclePools[cb.poolIdx];
@@ -1386,12 +1237,12 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
                 setTransformTRS(inst.getRoot(), 0f, -200f, 0f, 0f, 0.01f, 0.01f, 0.01f);
                 continue;
             }
-            float ry = c.axisX ? (c.dir > 0 ? 90f : -90f) : (c.dir > 0 ? 0f : 180f);
-            setTransformWithRest(inst.getRoot(), vp.rootRestM, c.x, 0f, c.z, ry, 1f, 1f, 1f);
+            float ry = (float) Math.toDegrees(c.heading);
+            setTransformWithRest(inst.getRoot(), vp.rootRestM, c.x, c.y, c.z, ry, 1f, 1f, 1f);
 
             // Spin all 4 real 3D wheel meshes
             float spinDeg = (float) Math.toDegrees(c.wheelSpin);
-            for (int w = 0; w < 4; w++) {
+            for (int w = 0; w < 4 && dx * dx + dz * dz < 70f * 70f; w++) {
                 int we = vp.wheelEntities[cb.instIdx][w];
                 if (we == 0) continue;
                 int wti = tm.getInstance(we);
@@ -1423,7 +1274,10 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         }
 
         // 4. Skinned Mocap Pedestrians
-        for (PedBinding pedBind : pedBindings) {
+        int animBudget = quality <= 1 ? 4 : 2;
+        pedStart = pedBindings.isEmpty() ? 0 : (pedStart + 5) % pedBindings.size();
+        for (int pi = 0; pi < pedBindings.size(); pi++) {
+            PedBinding pedBind = pedBindings.get((pi + pedStart) % pedBindings.size());
             CityWorld.Pedestrian ped = pedBind.ped;
             PedPool pp = pedPools[pedBind.poolIdx];
             FilamentInstance inst = pp.instances[pedBind.instIdx];
@@ -1435,8 +1289,13 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             float ry = (float) Math.toDegrees(Math.atan2(ped.dirX, ped.dirZ));
             float sc = ped.height / 1.76f;
             setTransformWithRest(inst.getRoot(), pp.rootRestM, ped.x, 0f, ped.z, ry, sc, sc, sc);
+            // applyAnimation() 每呼叫一次就會重算整個場景的座標，所以只讓附近的行人輪流更新
             Animator anim = pp.animators[pedBind.instIdx];
-            if (anim != null && anim.getAnimationCount() > 0) {
+            boolean near = dx * dx + dz * dz < 45f * 45f;
+            pedBind.wait++;
+            if (near && animBudget > 0 && pedBind.wait >= 2 && anim != null && anim.getAnimationCount() > 0) {
+                animBudget--;
+                pedBind.wait = 0;
                 float dur = Math.max(0.1f, anim.getAnimationDuration(0));
                 float t = ped.pauseTimer > 0f ? 0f : ((ped.walkPhase / CityWorld.T2) * dur * 1.4f) % dur;
                 anim.applyAnimation(0, t);
@@ -1459,10 +1318,6 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
                 if (ti != 0) tm.setTransform(ti, tmpM);
             }
         }
-
-        // 6. Central Plaza Fountain Jet
-        float jetH = 2.8f + (float) Math.sin(world.time * 5.2f) * 0.45f;
-        setTransformTRS(entFountainJet, 0f, 0.9f + jetH * 0.5f, 0f, 0f, 0.44f, jetH, 0.44f);
 
         // 7. Helicopters
         updateHeli(entHeli0, entHeli0Rotor, world.time * 0.11f, 155f, 118f, 0f);
@@ -1607,16 +1462,8 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     }
 
     private Texture loadTexture(String path, boolean srgb) {
-        try (InputStream is = assets.open(path)) {
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inScaled = false;
-            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            Bitmap bmp = BitmapFactory.decodeStream(is, null, opts);
-            if (bmp == null) return texWhite;
-            return uploadBitmap(bmp, srgb);
-        } catch (IOException e) {
-            return texWhite;
-        }
+        Bitmap bmp = pre.bitmaps.get(path);
+        return bmp == null ? texWhite : uploadBitmap(bmp, srgb);
     }
 
     private Texture createSolidTexture(int r, int g, int b, Texture.InternalFormat fmt) {
@@ -1652,57 +1499,20 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         return s;
     }
 
-    private Texture createStorefrontTexture() {
-        int w = 512, h = 256;
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        c.drawColor(0xFF282E38);
-        p.setColor(0xFF3E4552);
-        c.drawRect(0, 0, w, 48, p);
-        p.setColor(0xFF181C24);
-        c.drawRect(0, 46, w, 58, p);
-        for (int i = 0; i < 4; i++) {
-            float x = i * 128f + 10f;
-            p.setShader(new LinearGradient(x, 66, x, h - 8, 0xFFFFDFAA, 0xFF7D5D38, Shader.TileMode.CLAMP));
-            c.drawRect(x, 66, x + 108f, h - 8, p);
-            p.setShader(null);
-            p.setColor(0xFF1B1F27);
-            c.drawRect(x + 52f, 66, x + 56f, h - 8, p);
-        }
-        return uploadBitmap(bmp, true);
-    }
-
-    private Texture createHelipadTexture() {
-        int s = 256;
-        Bitmap bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        c.drawColor(0xFF2E343D);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(14f);
-        p.setColor(0xFFF6C83A);
-        c.drawCircle(s * 0.5f, s * 0.5f, 92f, p);
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(0xFFF2F4F8);
-        c.drawRect(82f, 62f, 106f, 194f, p);
-        c.drawRect(150f, 62f, 174f, 194f, p);
-        c.drawRect(98f, 118f, 158f, 140f, p);
-        return uploadBitmap(bmp, true);
-    }
-
     private ByteBuffer readAssetDirect(String path) {
-        try (InputStream is = assets.open(path); ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-            byte[] tmp = new byte[16384];
+        ByteBuffer b = pre != null ? pre.files.get(path) : null;
+        if (b != null) return b;
+        try { return readDirect(assets, path); } catch (IOException e) { return null; }
+    }
+
+    private static ByteBuffer readDirect(AssetManager am, String path) throws IOException {
+        try (InputStream is = am.open(path)) {
+            ByteBuffer bb = ByteBuffer.allocateDirect(is.available()).order(ByteOrder.nativeOrder());
+            byte[] tmp = new byte[65536];
             int n;
-            while ((n = is.read(tmp)) != -1) baos.write(tmp, 0, n);
-            byte[] raw = baos.toByteArray();
-            ByteBuffer bb = ByteBuffer.allocateDirect(raw.length).order(ByteOrder.nativeOrder());
-            bb.put(raw);
+            while ((n = is.read(tmp)) != -1) bb.put(tmp, 0, n);
             bb.flip();
             return bb;
-        } catch (IOException e) {
-            return null;
         }
     }
 
