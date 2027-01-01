@@ -318,6 +318,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         }
     }
 
+    private AerialMap aerial;             // 真實空拍影像（連線時才有）
     private boolean loaded = false;
     public boolean isLoaded() { return loaded; }
 
@@ -499,10 +500,12 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         texFlatNrm = createSolidTexture(128, 128, 255, Texture.InternalFormat.RGBA8);
         TextureSampler repS = makeSampler(TextureSampler.WrapMode.REPEAT);
 
+        Texture front = loadTexture("textures/tw_front.png", true);
         for (int i = 0; i < FACADES.length; i++) {
             MaterialInstance mi = track(matFacade.createInstance());
             mi.setParameter("albedoMap", loadTexture("textures/tw_" + FACADES[i] + ".png", true), repS);
             mi.setParameter("normalMap", loadTexture("textures/tw_" + FACADES[i] + "_nrm.jpg", false), repS);
+            mi.setParameter("frontMap", front, makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE));
             miFacade[i] = mi;
         }
         miSolid = track(matSolid.createInstance());
@@ -510,6 +513,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         miSign.setParameter("glyphMap", loadGlyphs(), makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE));
         miGround = track(matGround.createInstance());
         miGround.setParameter("detail", loadTexture("textures/asphalt_detail_alb.jpg", true), repS);
+        aerial = new AerialMap(appContext, assets, engine, miGround);
 
         miWeb = makeFx(0.92f, 0.96f, 1.0f, 1.0f, 2.2f);
         miAnchorGlow = makeFx(0.88f, 0.96f, 1.0f, 1.0f, 4.5f);
@@ -1030,6 +1034,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     public void onResume() {
         if (!isRunning && !destroyed) {
             isRunning = true;
+            if (aerial != null) aerial.setPaused(false);
             frameSum = 0f; frameCount = 0;
             lastNs = System.nanoTime();
             Choreographer.getInstance().postFrameCallback(this);
@@ -1038,6 +1043,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
 
     public void onPause() {
         isRunning = false;
+        if (aerial != null) aerial.setPaused(true);
         Choreographer.getInstance().removeFrameCallback(this);
     }
 
@@ -1070,6 +1076,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         if (curSkyTex != null) engine.destroyTexture(curSkyTex);
         for (MaterialInstance mi : allMatInst) engine.destroyMaterialInstance(mi);
         allMatInst.clear();
+        if (aerial != null) { aerial.stop(); aerial.destroyTextures(); }
         for (Texture t : allTextures) engine.destroyTexture(t);
         allTextures.clear();
         if (meshBox != null) meshBox.destroy(engine);
@@ -1139,6 +1146,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
 
             boolean isTitle = (world.mode == CityWorld.MODE_TITLE);
             updateCamera(isTitle, spd);
+            aerial.update(camX, camZ, rawDt);
             updateSceneDynamic(dt, isTitle, spd);
 
             if (renderer.beginFrame(swapChain, frameTimeNanos)) {

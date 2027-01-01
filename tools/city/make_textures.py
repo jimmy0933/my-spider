@@ -3,6 +3,8 @@
 import sys, random
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
+import os
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'src/concrete034.jpg')   # ambientCG Concrete034 (CC0)
 OUT = sys.argv[1]; S = 1024; C = 256
 F1 = '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc'
 def font(n): return ImageFont.truetype(F1, n)
@@ -41,6 +43,10 @@ class T:
             im = Image.fromarray((q * 255).astype('u1')).resize((S + S // n, S + S // (n * sy)), Image.BICUBIC); return np.asarray(im, float)[:S, :S] / 255
         drip = np.asarray(Image.fromarray((rs.rand(4, 128) * 255).astype('u1')).resize((S, S), Image.BICUBIC), float) / 255
         k = 1 - stain * (.20 * noise(6) + .12 * noise(24) + .26 * np.clip(drip - .62, 0, 1)) ; k = k * (1 - .05 * rs.rand(S, S))
+        c = np.asarray(Image.open(SRC).resize((S, S // 2), Image.LANCZOS), float); c = np.vstack([c, c[:, ::-1]]); c = (c - c.mean()) / max(1, c.std())
+        sill = np.zeros((S, S)); gm = m > .5     # 玻璃下方往下流的水痕
+        for y in range(1, S * 2): sill[y % S] = np.maximum(sill[(y - 1) % S] * .982, gm[(y - 1) % S] & ~gm[y % S])
+        k = k * (1 + .055 * np.clip(c, -2.5, 2.5)) * (1 - .30 * stain * sill * np.clip(drip * 1.8 - .5, 0, 1))
         a = a * (m + (1 - m) * k)[..., None]
         Image.fromarray(np.dstack([np.clip(a, 0, 255), m * 255]).astype('u1'), 'RGBA').save(f'{OUT}/{name}.png', optimize=True)
         h = np.asarray(s.h.filter(ImageFilter.GaussianBlur(1.2)).resize((512, 512), Image.LANCZOS), float) / 255 * strength
@@ -106,20 +112,88 @@ t = T((218, 214, 206), 8); t.tiles(16, 8, (198, 194, 186))
 for j in range(4): t.rect(0, j * C + 240, S, 8, (200, 196, 188), 150)
 for k in (180, 690): t.rect(k, 0, 14, S, (186, 188, 184), 230)
 t.save('tw_blank', .7)
-# 6 騎樓店面：整張高度 = 一層樓 (4m)，寬 16m = 4 間店
-t = T((206, 200, 190), 9); names = [('店', (92, 88, 82), 'W'), ('店', (104, 82, 66), 'Y'), ('店', (74, 84, 92), 'W'), ('鐵門', None, None)]   # 店名由 signs.py 另外放上去
-for i, (nm, col, tx) in enumerate(names):
-    x = i * C; t.rect(x, 0, C, S, (150, 144, 136), 60)
-    if col:
-        t.rect(x + 20, 300, 216, 640, (92, 108, 112), 80, 255); t.rect(x + 20, 300, 216, 640, (226, 206, 168), 80, 200)
-        for k in range(6):
-            yy = 430 + k * 84; t.rect(x + 28, yy, 200, 8, (120, 104, 84), 110, 90)
-            for q in range(9): hh = t.r.randint(34, 62); t.rect(x + 32 + q * 22, yy - hh, 17, hh, t.r.choice([(206, 64, 54), (238, 196, 70), (70, 130, 84), (64, 104, 168), (240, 236, 226), (222, 132, 60)]), 100, 150)
-        t.rect(x + 20, 300, 7, 640, (190, 194, 196), 200); t.rect(x + 124, 300, 8, 640, (190, 194, 196), 200); t.rect(x + 229, 300, 7, 640, (190, 194, 196), 200)
-        t.rect(x + 6, 60, 244, 200, col, 235, 210)
-    else:
-        t.rect(x + 14, 200, 228, 760, (168, 172, 174), 110)
-        for k in range(0, 760, 26): t.rect(x + 14, 200 + k, 228, 5, (132, 136, 138), 60)
-        t.rect(x + 40, 560, 90, 120, (236, 232, 222), 130)
-    t.rect(x, 940, C, 84, (122, 116, 108), 120); t.rect(x - 9 if i else 0, 0, 22, S, (196, 188, 176), 245)
-t.save('tw_shop', .6)
+# 6 騎樓：前景只有柱子與橫樑（alpha = 開口，著色器會往內算出 3 公尺深的走廊），整張 = 4 個開間 x 4 公尺高
+t = T((208, 203, 194), 9); t.tiles(16, 8, (186, 181, 172))
+for i in range(4):
+    x = i * C; t.rect(x + 20, 250, 216, 774, (40, 40, 42), 40, 255); t.rect(x + 20, 244, 216, 8, (150, 146, 138), 220)
+    for xx in (x, x + 236): t.rect(xx, 944, 20, 80, (126, 120, 112), 150)
+t.save('tw_shop', .9)
+# 騎樓裡的 8 種店面（每格 4 公尺寬 x 3 公尺高，512x512）；alpha = 夜晚會亮的程度
+q = 512; A = Image.new('RGBA', (q * 4, q * 2)); r = random.Random(21)
+def shop(k, f):
+    im = Image.new('RGB', (q * 2, q * 2), (196, 190, 180)); m = Image.new('L', im.size, 0); d, e = ImageDraw.Draw(im), ImageDraw.Draw(m)
+    def R(x, y, w, h, c, g=0): b = (int(x), int(y), int(x + w - 1), int(y + h - 1)); d.rectangle(b, fill=c); e.rectangle(b, fill=g)
+    def txt(x, y, s_, n, c): d.text((x, y), s_, font=font(n), fill=c, anchor='mm')
+    def grad(x, y, w, h, c0, c1, g):
+        for j in range(int(h)): u = j / h; R(x, y + j, w, 1, tuple(int(a + (b - a) * u) for a, b in zip(c0, c1)), g)
+    def lamps(n, y):
+        for j in range(n): R(70 + j * (900 / n), y, 620 / n, 14, (255, 252, 240), 255)
+    def person(x, y, c, h=300):
+        d.ellipse((x - 26, y - h, x + 26, y - h + 60), fill=(214, 178, 150)); d.pieslice((x - 29, y - h - 8, x + 29, y - h + 52), 180, 360, fill=(44, 36, 32)); d.rounded_rectangle((x - 46, y - h + 62, x + 46, y - 110), 20, fill=c); d.rectangle((x - 34, y - 112, x + 34, y), fill=(52, 54, 64))
+    def doors(x, w, n, c=(178, 184, 188)):
+        for j in range(n + 1): R(x + w * j / n - 7, 120, 14, 880, c)
+        R(x, 112, w, 14, c); R(x, 986, w, 18, c)
+    f(R, txt, grad, lamps, person, doors, d)
+    R(0, 1004, q * 2, 20, (110, 104, 98))
+    im = im.filter(ImageFilter.GaussianBlur(.8)).resize((q, q), Image.LANCZOS); m = m.resize((q, q), Image.LANCZOS)
+    a = np.asarray(im, float); rs = np.random.RandomState(k); n_ = np.asarray(Image.fromarray((rs.rand(9, 9) * 255).astype('u1')).resize((q, q), Image.BICUBIC), float) / 255; a *= (.86 + .2 * n_)[..., None] * (1 - .04 * rs.rand(q, q))[..., None]
+    o = Image.fromarray(np.dstack([np.clip(a, 0, 255), np.asarray(m, float)]).astype('u1'), 'RGBA'); A.paste(o, (k % 4 * q, k // 4 * q))
+GO = [(190, 62, 52), (232, 186, 66), (74, 132, 84), (66, 104, 164), (236, 232, 222), (214, 126, 58), (120, 82, 140), (90, 170, 180)]
+def shelf(R, x, y, w, rows, hh, g=130):
+    for j in range(rows):
+        yy = y + (j + 1) * hh; X = x + 4
+        while X < x + w - 14:
+            c = r.choice(GO); n = r.randint(2, 5); ww = r.randint(9, 19); h = r.randint(int(hh * .4), int(hh * .78))
+            for _ in range(n):
+                if X > x + w - 14: break
+                R(X, yy - h, ww, h, tuple(int(v * r.uniform(.85, 1)) for v in c), g); R(X, yy - h * .62, ww, h * .24, (236, 234, 226), g); X += ww + 2
+        R(x, yy, w, 9, (206, 206, 202), g)
+def f0(R, txt, grad, lamps, person, doors, d):   # 便利商店型
+    grad(0, 100, 1024, 900, (246, 246, 238), (196, 200, 196), 235); lamps(4, 130); lamps(3, 176); shelf(R, 30, 250, 440, 6, 112); shelf(R, 720, 300, 280, 5, 128); R(500, 620, 200, 380, (226, 226, 220), 200); R(500, 600, 200, 24, (70, 130, 90), 200); person(590, 640, (70, 140, 96), 230); doors(0, 1024, 4)
+def f1(R, txt, grad, lamps, person, doors, d):   # 麵店：開放廚房
+    grad(0, 100, 1024, 900, (238, 218, 180), (168, 140, 108), 215); lamps(2, 128); R(560, 190, 430, 210, (150, 32, 28), 200)
+    for j, s_ in enumerate(['牛肉麵', '陽春麵', '滷肉飯', '餛飩湯', '燙青菜', '滷味']): txt(560 + 72 + j % 3 * 143, 250 + j // 3 * 90, s_, 40, (250, 232, 170))
+    R(40, 560, 470, 440, (176, 182, 184), 90); R(40, 548, 470, 20, (214, 218, 220), 120); R(60, 640, 430, 6, (130, 136, 138), 60)
+    for x in (110, 250, 390): R(x, 470, 100, 82, (196, 200, 202), 120); R(x - 8, 462, 116, 12, (226, 228, 228), 130)
+    R(40, 200, 470, 30, (190, 194, 196), 120); person(300, 760, (238, 236, 230), 420)
+    for x in (600, 830): R(x, 740, 170, 16, (150, 96, 58), 90); R(x + 70, 756, 20, 240, (70, 62, 56), 20); R(x - 30, 860, 50, 12, (190, 50, 44), 60); R(x - 12, 872, 12, 128, (80, 80, 80), 20); R(x + 150, 860, 50, 12, (190, 50, 44), 60)
+def f2(R, txt, grad, lamps, person, doors, d):   # 手搖飲櫃檯
+    grad(0, 100, 1024, 900, (214, 232, 214), (130, 168, 146), 225); R(40, 150, 944, 190, (30, 74, 60), 235)
+    for j in range(4):
+        for k in range(4): R(70 + j * 232, 180 + k * 38, r.randint(90, 140), 12, (240, 240, 226), 235); R(70 + j * 232 + 160, 180 + k * 38, 32, 12, (250, 210, 110), 235)
+    person(330, 720, (240, 238, 230), 330); person(640, 720, (60, 110, 90), 330); R(0, 620, 1024, 384, (236, 232, 222), 120); R(0, 606, 1024, 22, (150, 108, 70), 130)
+    for j in range(12): R(j * 86 + 6, 640, 74, 356, (222, 216, 204), 110)
+    for j in range(6): R(720 + j * 44, 540, 30, 66, r.choice([(196, 140, 90), (150, 96, 60), (230, 200, 150)]), 160)
+    txt(512, 810, '營業中', 90, (60, 120, 92))
+def f3(R, txt, grad, lamps, person, doors, d):   # 服飾店
+    grad(0, 100, 1024, 900, (248, 240, 228), (206, 190, 172), 230); lamps(5, 130)
+    for x in (60, 560): 
+        R(x, 330, 400, 8, (120, 120, 120), 120)
+        for j in range(15): R(x + 8 + j * 26, 340, 22, r.randint(210, 290), tuple(int(v * .8 + 40) for v in r.choice(GO)), 140)
+    for x, c in ((190, (196, 70, 80)), (512, (60, 80, 120)), (830, (226, 200, 150))): d.ellipse((x - 20, 470, x + 20, 520), fill=(232, 224, 212)); d.polygon([(x - 50, 530), (x + 50, 530), (x + 66, 860), (x - 66, 860)], fill=c); R(x - 8, 860, 16, 120, (200, 196, 190), 60)
+    doors(0, 1024, 3, (52, 50, 50))
+def f4(R, txt, grad, lamps, person, doors, d):   # 藥局／診所
+    grad(0, 100, 1024, 900, (250, 252, 250), (214, 224, 224), 245); lamps(4, 130); shelf(R, 40, 240, 944, 3, 118, 200); R(120, 660, 780, 340, (240, 244, 244), 190); R(120, 650, 780, 16, (70, 150, 130), 190)
+    R(480, 720, 60, 180, (56, 150, 96), 230); R(420, 780, 180, 60, (56, 150, 96), 230); person(300, 680, (246, 248, 248), 200); doors(0, 1024, 4, (210, 214, 216))
+def f5(R, txt, grad, lamps, person, doors, d):   # 拉下的鐵捲門
+    R(0, 0, 1024, 1004, (150, 154, 152), 0)
+    for y in range(0, 1000, 26): R(0, y, 1024, 5, (118, 122, 122)); R(0, y + 5, 1024, 5, (176, 180, 178))
+    R(380, 560, 150, 190, (232, 228, 216)); txt(455, 620, '出租', 60, (190, 50, 44)); R(600, 620, 110, 80, (226, 200, 90)); R(0, 880, 1024, 120, (132, 132, 128))
+def f6(R, txt, grad, lamps, person, doors, d):   # 公寓大門＋信箱
+    R(0, 0, 1024, 1004, (196, 188, 176), 0)
+    for y in range(0, 1000, 32): R(0, y, 1024, 3, (168, 160, 148))
+    for x in range(0, 1024, 64): R(x, 0, 3, 1004, (168, 160, 148))
+    R(330, 170, 370, 834, (120, 40, 34)); 
+    for k in range(6): R(350 + k * 56, 200, 40, 420, (54, 30, 28)); R(350 + k * 56, 660, 40, 310, (98, 32, 28))
+    R(312, 150, 406, 22, (96, 92, 88)); R(680, 560, 14, 60, (210, 190, 120))
+    for j in range(8): R(60 + j % 2 * 112, 330 + j // 2 * 84, 100, 72, (74, 104, 88)); R(70 + j % 2 * 112, 346 + j // 2 * 84, 80, 10, (30, 40, 36))
+    R(770, 420, 60, 110, (200, 200, 198)); R(780, 130, 120, 26, (255, 246, 214), 255); R(790, 800, 190, 200, (70, 110, 74)); R(810, 900, 150, 104, (150, 88, 62))
+def f7(R, txt, grad, lamps, person, doors, d):   # 咖啡／早餐店：木框玻璃
+    grad(0, 100, 1024, 900, (255, 222, 166), (150, 104, 68), 225); R(60, 170, 420, 240, (44, 46, 44), 180)
+    for k in range(6): R(90, 200 + k * 34, r.randint(160, 300), 9, (226, 222, 206), 180)
+    for x in (560, 720, 880): R(x - 2, 120, 4, 120, (40, 36, 32), 60); d.pieslice((x - 50, 210, x + 50, 310), 180, 360, fill=(60, 52, 46)); R(x - 20, 258, 40, 14, (255, 250, 220), 255)
+    R(60, 560, 420, 440, (120, 78, 50), 90); R(50, 548, 440, 18, (190, 140, 92), 120); person(250, 660, (70, 64, 60), 270)
+    for x in (620, 850): R(x - 70, 740, 140, 14, (176, 122, 76), 110); R(x - 6, 754, 12, 240, (50, 44, 40), 20); person(x + 96, 960, r.choice([(90, 120, 150), (180, 90, 80)]), 330)
+    doors(0, 1024, 4, (92, 62, 42))
+for k, f in enumerate((f0, f1, f2, f3, f4, f5, f6, f7)): shop(k, f)
+A.save(f'{OUT}/tw_front.png', optimize=True)

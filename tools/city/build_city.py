@@ -4,6 +4,7 @@
   osm.xml            OpenStreetMap 匯出
   places.parquet     Overture Maps 店家
   buildings.parquet  Overture Maps 建築（補 OSM 沒畫的）
+  floors.json        臺北市建築執照套繪圖的樓層數（floors.py 產生，可省略）
   N25E121.hgt.gz     地形高度
 座標: x=東, z=南 (公尺), 原點在 LAT0/LON0。輸出:
   world.bin          邏輯資料（建築輪廓、道路網、人行道、名稱、光環點、地形）
@@ -169,6 +170,16 @@ def add_b(p, h, base, kind, name):
     q = list(p.exterior.coords)[:-1]
     if not Polygon(q).exterior.is_ccw: q = q[::-1]   # 統一方向，使外側法線 = (dz, -dx)
     blds.append(dict(p=Polygon(q), q=q, h=float(h), base=float(base), kind=kind, name=name, id=len(blds), d=near_big(p), det=det, c=(c.x, c.y), e=round(max(0, min(terr(*v) for v in q)), 2) if TER_MAYBE(c) else 0.0))
+# 建築執照上的真實樓層數（臺北市政府開放資料，floors.py 產生）；沒有檔案就略過
+import json as _js
+FLO = [(f, Polygon([((x - LON0) * KX, -(z - LAT0) * KZ) for x, z in q]).buffer(0)) for f, q in _js.load(open(SRC + '/floors.json'))] if os.path.exists(SRC + '/floors.json') else []
+FTREE = STRtree([p for _, p in FLO]); FN = [0]
+def permit(p):
+    best, cov = {}, 0
+    for j in FTREE.query(p):
+        a = FLO[j][1].intersection(p).area; cov += a; best[FLO[j][0]] = best.get(FLO[j][0], 0) + a
+    if cov < .35 * p.area: return 0
+    return max((f for f, a in best.items() if a > .18 * p.area), default=0)
 def est(p, t, d):
     k = t.get('building', 'yes'); n = t.get('name', '')
     for key, v in OVERRIDE.items():
@@ -176,6 +187,8 @@ def est(p, t, d):
     h = num(t.get('height')); lv = num(t.get('building:levels'))
     if h: return h
     if lv: return lv * 3.35 + 0.8
+    fl = permit(p)
+    if fl: FN[0] += 1; return min(fl, 60) * 3.3 + 1.0
     a = p.area; u = hsh('h', round(p.centroid.x), round(p.centroid.y))
     if k in ('temple', 'church'): return 9 + 4 * u
     if k in ('school',): return 14.5
@@ -235,7 +248,7 @@ deckU = unary_union([LineString(r['p']).buffer(r['w'] / 2 + .6) for r in roads i
 blds = [b for b in blds if b['p'].intersection(deckU).area < 6 or b['h'] < DECK - 2]
 for i, b in enumerate(blds): b['id'] = i
 btree = STRtree([b['p'] for b in blds])
-log('建築', len(blds), '精細', sum(b['det'] for b in blds))
+log('建築', len(blds), '精細', sum(b['det'] for b in blds), '採用執照樓層', FN[0])
 def free(x, z, r=0.0):
     g = Point(x, z).buffer(r) if r else Point(x, z)
     return not any(blds[j]['p'].intersects(g) for j in btree.query(g))
@@ -309,7 +322,7 @@ def mul(c, k): return (c[0] * k, c[1] * k, c[2] * k, c[3])
 F_APT, F_BALC, F_TOWER, F_OFFICE, F_GLASS, F_HOTEL, F_SHOP, F_BLANK, VCOL, GROUND, SIGN = range(11)
 MATTE, GLOSS, GLOW = 0.0, 0.5, 1.0     # 頂點 alpha 的意義
 TILES = [lin(c, 0) for c in ('#f3ead8', '#e6dccb', '#efe6dd', '#d9cfc2', '#e9d8c8', '#dfe3e0', '#cfc6b8', '#ead9d0', '#c9b8a6', '#dcd3c0')]
-DARKT = [lin(c, 0) for c in ('#b98d72', '#a9826b', '#c7a98c', '#9c8878', '#d3bfa6', '#b5a697', '#e0d3bf', '#c2947c')]
+DARKT = [lin(c, 0) for c in ('#d9cdbb', '#b08d78', '#cdbba6', '#a79a8e', '#e3dccf', '#c2bcb2', '#e8dfd0', '#c9a78f', '#b9b4ae', '#d6d3cc')]
 def tri(p):
     R = [np.array(r.coords)[:-1] for r in [p.exterior, *p.interiors]]; v = np.vstack(R); ends = np.cumsum([len(r) for r in R]).astype(np.uint32)
     return v, earcut.triangulate_float64(v, ends).reshape(-1, 3)
@@ -360,9 +373,9 @@ pitch = U(lambda t: t.get('leisure') in ('pitch', 'track')).intersection(lodA).d
 plaza = U(lambda t: t.get('highway') in ('pedestrian', 'footway') and t.get('area') == 'yes').intersection(lodA)
 parks = parks.difference(unary_union([walkU, laneU, pitch, plaza])); wood = wood.difference(unary_union([walkU, pitch])); walkU = unary_union([walkU, plaza.difference(roadU)]).difference(unary_union([laneU, water, rwy, pitch, wood]))
 base = unary_union([tb for _, _, tb, _ in TILES_]).difference(unary_union([roadU, walkU, laneU, parks, pitch, water, rwy, wood]).buffer(.01))
-chunked(GROUND, base, 0, lin('#8d8a84', .1)); chunked(GROUND, laneU, 0, lin('#5f6063', .2)); chunked(GROUND, parks, 0, lin('#5d7a42', 0)); chunked(GROUND, pitch, 0, lin('#a5533c', .1))
+chunked(GROUND, base, 0, lin('#9c9890', .1)); chunked(GROUND, laneU, 0, lin('#757472', .2)); chunked(GROUND, parks, 0, lin('#5d7a42', 0)); chunked(GROUND, pitch, 0, lin('#a5533c', .1))
 chunked(GROUND, wood, 0, lin('#3f5c34', 0), .22); chunked(GROUND, rwy, 0, lin('#55575a', .2))
-chunked(GROUND, walkU, 0, lin('#b4aba0', .15)); chunked(GROUND, roadU, 0, lin('#46484c', .3))
+chunked(GROUND, walkU, 0, lin('#b4aba0', .15)); chunked(GROUND, roadU, 0, lin('#67686a', .3))
 WY = -2.2; wbank = prep(waterF.boundary.buffer(1.2))
 chunked(GROUND, waterF, WY, lin('#3c5a58', 1))
 for g in getattr(water, 'geoms', [water]):      # 河岸與橋側
@@ -541,7 +554,7 @@ def build_b(b):
         if b['kind'] == 'temple': mt = F_BLANK
         def wall(mat, ya, yb, u0, u1, va, vb, col):
             M(mat, *m).quad([(c[0], ya + e0 - (4 if ya == 0 and e0 else 0), c[1]), (a[0], ya + e0 - (4 if ya == 0 and e0 else 0), a[1]), (a[0], yb + e0, a[1]), (c[0], yb + e0, c[1])], [(u0, va), (u1, va), (u1, vb), (u0, vb)], N, col)
-        if gf: wall(F_SHOP, 0, gf, 0, max(1, round(L / 4.0)) / 4, 1, 0, tc)
+        if gf: wall(F_SHOP, 0, gf, 0, max(1, round(L / 4.0)) / 4, 1, 0, (tc[0] * .9, tc[1] * .9, tc[2] * .9, tc[3]))
         ya = max(y0, gf)
         if mt == F_BLANK: wall(F_BLANK, ya, h, 0, L / 12, (h - ya) / 12, 0, tc)
         else:
@@ -605,7 +618,7 @@ for r in [r for r in big if areaP.intersects(LineString(r['p']))]:
             if spot(x, z, 9): lamps.append((x, z, a + (math.pi if o > 0 else 0)))
         for x, z, a in along(r, 11, o):
             if spot(x, z, 6): trees.append((x, z, .75 + hsh('t', round(x), round(z)) * .5))
-for geo, den in ((parks.intersection(area), 260), (wood.intersection(area), 210)):
+for geo, den in ((parks.intersection(area), 170), (wood.intersection(area), 170)):
     for g in getattr(geo, 'geoms', [geo]):
         if g.area < 40: continue
         gp = prep(g); bx = g.bounds

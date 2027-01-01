@@ -1,7 +1,9 @@
 # 蜘蛛人 3D：台北市中山區
 
 原生 Android 3D 擺盪遊戲（Java + Google Filament 1.70.0），給自家小朋友玩，不上架。
-場景是真實的整個台北市中山區（約 13.9 平方公里，含圓山、大直、基隆河與松山機場）：建築輪廓、街道、高架路來自 OpenStreetMap，OSM 沒畫的房子用 Overture Maps 的衛星辨識輪廓補上，招牌是 Overture Maps／OSM 上的真實店名。
+場景是真實的整個台北市中山區（約 13.9 平方公里，含圓山、大直、基隆河與松山機場）：建築輪廓、街道、高架路來自 OpenStreetMap，OSM 沒畫的房子用 Overture Maps 的衛星辨識輪廓補上，招牌是 Overture Maps／OSM 上的真實店名，約 1,100 棟的樓高採用臺北市建築執照的樓層數。
+
+連上網路時，屋頂、公園和山坡會貼上內政部國土測繪中心的真實空拍影像（遊戲中即時取得，不包在 App 裡；用行動網路時只抓較粗的層級）。沒有網路時改用畫好的顏色，照樣能玩。
 
 ## 程式（`app/src/main/java/com/jimmy/spider/`）
 
@@ -24,11 +26,14 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 資料夾裡要有：
 
 - `osm.xml`：Overpass API，範圍 25.036,121.500,25.104,121.574 內的 way、node、multipolygon 與中山區行政界線（`out body qt`）
+- `floors.json`（可省略）：真實樓層數，`python3 tools/city/floors.py <執照套繪圖 shp，不含副檔名> <資料夾>/floors.json`
 - `places.parquet`、`buildings.parquet`：Overture Maps 2026-12-16.0 同範圍的店家與建築
 - `N25E121.hgt.gz`：AWS Terrain Tiles（elevation-tiles-prod）的高程
 
 `signs.py` 負責整理店名、挑掉不適合小朋友的店、把招牌掛到最近的臨街外牆；沒有店家資料的牆面不會編造店名。
 產出 `world.bin`（碰撞、路網、地形、河面）、`lod.bin`（全區遠景）、`t_*_*.bin`（精細區塊）、`glyphs.bin`（招牌字）。
+
+`veil.bin` 是空拍影像被打馬賽克（機場、管制區）的範圍，用 `python3 tools/city/veil.py app/src/main/assets/city/veil.bin` 產生；只有 0/1 格子，不含影像。
 `matc` 版本要跟 Filament 一樣是 1.70.0。
 沒有高度資料的建築用樓層數或類型估算；外牆樣式是示意，不是實景；店家位置以地圖資料為準，可能缺漏或過時。
 
@@ -39,6 +44,9 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 - 地圖資料 © OpenStreetMap contributors（ODbL 1.0，https://www.openstreetmap.org/copyright ）
 - 店家與補充建築：Overture Maps Foundation（CDLA-Permissive-2.0、ODbL 等，https://docs.overturemaps.org/attribution/ ）
 - 地形：AWS Terrain Tiles（SRTM 等公開高程資料）
+- 空拍影像：內政部國土測繪中心「正射影像（通用版）」WMTS（https://maps.nlsc.gov.tw/ ），只在遊戲中連線顯示；repo 與 APK 都不含影像
+- 樓層數：臺北市建築管理工程處「臺北市建築執照套繪圖」（https://data.gov.tw/dataset/151936 ，政府資料開放授權條款第1版）
+- 水泥紋理：ambientCG Concrete034（CC0）
 - Google Filament 1.70.0：Apache-2.0
 - HDRI 天空、柏油貼圖、樹皮葉片貼圖：Poly Haven (CC0)
 - 車輛基底模型：`kayquer/scitizia-frota-64` (CC0-1.0)
@@ -47,4 +55,4 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 ## 發佈新版
 
 1. 先確認 repo 已設定 4 個簽章 secrets（缺少時 workflow 會停下並提醒）。
-2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.0.0`）；只會保留最新的 release。
+2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.2.0`）；只會保留最新的 release。

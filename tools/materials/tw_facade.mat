@@ -1,15 +1,34 @@
 material { name : tw_facade, shadingModel : lit, flipUV : false, requires : [ uv0, color, tangents ],
-  parameters : [ { type : sampler2d, name : albedoMap }, { type : sampler2d, name : normalMap }, { type : float, name : glow }, { type : float, name : litRatio } ] }
+  parameters : [ { type : sampler2d, name : albedoMap }, { type : sampler2d, name : normalMap }, { type : sampler2d, name : frontMap }, { type : float, name : glow }, { type : float, name : litRatio } ] }
 fragment {
   float h21(highp vec2 p) { highp vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+  // 騎樓：視線穿過柱子間的開口，再走 3 公尺才碰到店面；地磚與天花板也照實際角度算
+  void arcade(highp vec2 uv, vec4 t, vec4 c, inout MaterialInputs m) {
+    highp vec3 d = -getWorldViewVector(); highp vec3 n = getWorldGeometricNormalVector();
+    highp vec3 along = vec3(n.z, 0.0, -n.x); highp float dn = max(0.06, -dot(d, n)), dx = dot(d, along), h = (1.0 - uv.y) * 4.0, x = uv.x * 16.0;
+    highp float tb = 3.0 / dn, tf = d.y < -0.001 ? h / -d.y : 1000.0, tc = d.y > 0.001 ? max(0.0, 3.05 - h) / d.y : 1000.0;
+    highp vec2 b = vec2((x + dx * tb) * 0.25, 1.0 - (h + d.y * tb) / 3.05);
+    highp vec2 gx = clamp(dFdx(b), -0.2, 0.2) * vec2(0.25, 0.5), gy = clamp(dFdy(b), -0.2, 0.2) * vec2(0.25, 0.5);
+    float seed = floor(c.a * 255.0), id = floor(h21(vec2(floor(b.x) + 3.0, seed * 1.7 + 5.0)) * 7.999);
+    highp vec2 f = (vec2(mod(id, 4.0), floor(id * 0.25)) + clamp(vec2(fract(b.x), b.y), 0.004, 0.996)) * vec2(0.25, 0.5);
+    vec4 shop = textureGrad(materialParams_frontMap, f, gx, gy);
+    highp float tt = min(tb, min(tf, tc)); highp float hx = x + dx * tt; float deep = clamp(dn * tt / 3.0, 0.0, 1.0);
+    vec3 col = shop.rgb * shop.rgb * 0.62; vec3 em = shop.rgb * shop.rgb * shop.a;
+    if (tf < tb && tf <= tc) { vec2 g = fract(vec2(hx, dn * tt) * 2.0); float line = step(0.05, g.x) * step(0.05, g.y); col = vec3(0.30, 0.27, 0.23) * mix(0.7, 1.0, line) * mix(1.0, 0.45, deep); em = shop.rgb * shop.a * 0.10 * deep; }
+    else if (tc < tb) { vec2 g = abs(vec2(fract(hx * 0.25) - 0.5, deep - 0.5)); float lamp = step(g.x, 0.16) * step(g.y, 0.05); col = vec3(0.34, 0.32, 0.29) * mix(0.85, 0.45, deep); em = vec3(1.0, 0.95, 0.84) * lamp + vec3(0.05); }
+    float g = t.a;
+    m.baseColor.rgb = mix(t.rgb * c.rgb, col, g); m.roughness = mix(0.86, 0.75, g); m.reflectance = 0.4; m.metallic = 0.0;
+    m.emissive = vec4(em * g * materialParams.glow * 3.0, 0.0);
+  }
   void material(inout MaterialInputs m) {
     highp vec2 uv = getUV0(); vec3 n = texture(materialParams_normalMap, uv).xyz * 2.0 - 1.0; m.normal = normalize(n);
     prepareMaterial(m);
     vec4 t = texture(materialParams_albedoMap, uv); vec4 c = getColor(); float g = t.a;
+    if (materialParams.litRatio > 1.5) { arcade(uv, t, c, m); return; }
     highp vec2 cell = floor(uv * 4.0) + floor(c.a * 255.0) * 7.0; float a = h21(cell), b = h21(cell + 19.7);
     float lit = step(1.0 - materialParams.litRatio, a); vec2 f = fract(uv * 4.0);
-    vec3 warm = mix(vec3(1.0, 0.70, 0.36), vec3(0.80, 0.90, 1.0), step(0.62, b)); warm = mix(warm, t.rgb * 1.6, step(1.5, materialParams.litRatio));
+    vec3 warm = mix(vec3(1.0, 0.70, 0.36), vec3(0.80, 0.90, 1.0), step(0.62, b));
     m.baseColor.rgb = mix(t.rgb * c.rgb, t.rgb * 0.75, g);
-    m.roughness = mix(0.86, 0.10, g * (1.0 - step(1.5, materialParams.litRatio))); m.reflectance = mix(0.4, 0.85, g); m.metallic = 0.0;
+    m.roughness = mix(0.86, 0.10, g); m.reflectance = mix(0.4, 0.85, g); m.metallic = 0.0;
     m.emissive = vec4(warm * g * lit * (0.35 + 0.65 * (1.0 - f.y)) * (0.45 + 0.55 * b) * materialParams.glow, 0.0);
   } }

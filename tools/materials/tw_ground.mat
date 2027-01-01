@@ -1,4 +1,22 @@
-material { name : tw_ground, shadingModel : lit, flipUV : false, requires : [ uv0, color, tangents ], parameters : [ { type : sampler2d, name : detail }, { type : float, name : wet } ] }
-fragment { void material(inout MaterialInputs m) { prepareMaterial(m); vec4 c = getColor(); highp vec2 uv = getUV0();
-  float d = texture(materialParams_detail, uv).g, e = texture(materialParams_detail, uv * 0.137).g;
-  m.baseColor.rgb = c.rgb * (0.82 + 0.9 * d + 0.9 * (e - 0.11)); m.roughness = clamp(0.95 - materialParams.wet * c.a * (1.4 + 6.0 * (0.12 - e)), 0.3, 1.0); m.metallic = 0.0; m.reflectance = 0.45; } }
+material { name : tw_ground, shadingModel : lit, flipUV : false, requires : [ uv0, color, tangents ],
+  parameters : [ { type : sampler2d, name : detail }, { type : float, name : wet },
+    { type : sampler2d, name : aerial0, precision : medium }, { type : sampler2d, name : aerial1, precision : medium }, { type : sampler2d, name : aerial2, precision : medium },
+    { type : sampler2d, name : aerialValid }, { type : sampler2d, name : aerialVeil },
+    { type : float4, name : aerialMap, precision : high }, { type : float4, name : veilMap, precision : high }, { type : float2, name : aerialCam, precision : high } ] }
+fragment {
+  // 頂點 alpha 代表地面種類：0 公園山坡、.05 屋頂、.1 空地球場、.15 人行道、.2 巷弄、.25 標線、.3 馬路、1 水面
+  void material(inout MaterialInputs m) { prepareMaterial(m); vec4 c = getColor(); highp vec2 uv = getUV0(); highp vec3 p = getUserWorldPosition();
+    float d = texture(materialParams_detail, uv).g, e = texture(materialParams_detail, uv * 0.137).g;
+    vec3 base = c.rgb * (0.82 + 0.9 * d + 0.9 * (e - 0.11));
+    highp vec2 q = materialParams.aerialMap.xy + p.xz * materialParams.aerialMap.zw;
+    vec3 a0 = texture(materialParams_aerial0, q).rgb, a1 = texture(materialParams_aerial1, q * 0.25).rgb, a2 = texture(materialParams_aerial2, q * 0.0625).rgb;
+    float v0 = texture(materialParams_aerialValid, q).r, v1 = texture(materialParams_aerialValid, q * 0.25).g, v2 = texture(materialParams_aerialValid, q * 0.0625).b;
+    highp vec2 o = abs(p.xz - materialParams.aerialCam); float far = max(o.x, o.y);
+    v0 *= 1.0 - smoothstep(170.0, 225.0, far); v1 *= 1.0 - smoothstep(720.0, 930.0, far); v2 *= 1.0 - smoothstep(3200.0, 3750.0, far);
+    vec3 a = mix(mix(a2, a1, v1), a0, v0); a *= a * 0.92; float have = max(max(v0, v1), v2) * texture(materialParams_aerialVeil, (p.xz - materialParams.veilMap.xy) * materialParams.veilMap.zw).r;
+    float roof = step(0.03, c.a) * step(c.a, 0.07), open = step(c.a, 0.12) * (1.0 - roof), road = step(0.12, c.a) * step(c.a, 0.5);
+    float k = have * (roof * (1.0 - smoothstep(42.0, 75.0, p.y)) + open * mix(mix(0.45, 0.85, step(c.a, 0.03)), 1.0, smoothstep(30.0, 140.0, far)) + road * 0.55 * smoothstep(160.0, 420.0, far));
+    float near = 1.0 - smoothstep(15.0, 80.0, far); k *= 1.0 - 0.35 * near * roof;      // 影像一點約 27 公分，近看會糊，補上清楚的細節
+    a *= mix(1.0, clamp(d * 9.0, 0.45, 1.6), 0.25 + 0.45 * near);
+    m.baseColor.rgb = mix(base, a, k);
+    m.roughness = clamp(0.95 - materialParams.wet * c.a * (1.4 + 6.0 * (0.12 - e)), 0.3, 1.0); m.metallic = 0.0; m.reflectance = 0.45; } }
