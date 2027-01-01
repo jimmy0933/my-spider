@@ -13,8 +13,8 @@ import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.View;
 
+import com.jimmy.spider.filament.CityViewport;
 import com.jimmy.spider.game.CityWorld;
-import com.jimmy.spider.gl.CityRenderer;
 
 import java.io.InputStream;
 
@@ -33,7 +33,7 @@ public final class HudOverlayView extends View {
     }
 
     private final CityWorld world;
-    private final CityRenderer renderer;
+    private final CityViewport renderer;
     private final Actions actions;
     private final float dp;
 
@@ -72,7 +72,7 @@ public final class HudOverlayView extends View {
     private float camLastX, camLastY;
     private boolean camSwung = false;
 
-    public HudOverlayView(Context ctx, CityWorld world, CityRenderer renderer, Actions actions) {
+    public HudOverlayView(Context ctx, CityWorld world, CityViewport renderer, Actions actions) {
         super(ctx);
         this.world = world;
         this.renderer = renderer;

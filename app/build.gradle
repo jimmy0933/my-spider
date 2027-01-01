@@ -31,4 +31,14 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    androidResources {
+        noCompress 'filamat', 'ktx', 'glb'
+    }
 }
+
+dependencies {
+    implementation 'com.google.android.filament:filament-android:1.70.0'
+    implementation 'com.google.android.filament:gltfio-android:1.70.0'
+    implementation 'com.google.android.filament:filament-utils-android:1.70.0'
+}
+

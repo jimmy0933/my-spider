@@ -2,30 +2,27 @@ package com.jimmy.spider;
 
 import android.app.Activity;
 import android.content.SharedPreferences;
-import android.opengl.GLSurfaceView;
 import android.os.Bundle;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
+import com.jimmy.spider.filament.FilamentCityRenderer;
 import com.jimmy.spider.game.CityWorld;
 import com.jimmy.spider.game.SoundEngine;
-import com.jimmy.spider.gl.CityRenderer;
 import com.jimmy.spider.ui.HudOverlayView;
 
-import javax.microedition.khronos.egl.EGL10;
-import javax.microedition.khronos.egl.EGLConfig;
-import javax.microedition.khronos.egl.EGLDisplay;
-
 /**
- * 原生 Android Activity：全螢幕 OpenGL ES 3.0（4x MSAA 抗鋸齒）+ 原生 HUD + AudioTrack 音效引擎。
+ * 原生 Android Activity：全螢幕 Google Filament 1.70.0 PBR 引擎（SurfaceView + 360° HDRI IBL + Real GLB）
+ * + 原生 Canvas HUD + AudioTrack 音效引擎。
  */
 public class MainActivity extends Activity {
     private static final String PREFS = "spider3d_prefs";
 
-    private GLSurfaceView glView;
+    private SurfaceView surfaceView;
     private CityWorld world;
-    private CityRenderer renderer;
+    private FilamentCityRenderer renderer;
     private HudOverlayView hud;
     private SoundEngine sound;
     private SharedPreferences prefs;
@@ -45,13 +42,8 @@ public class MainActivity extends Activity {
         world.loadLevel(1); // 標題背景預設展示電影感夕陽摩天樓群
         world.mode = CityWorld.MODE_TITLE;
 
-        renderer = new CityRenderer(this, world, sound);
-
-        glView = new GLSurfaceView(this);
-        glView.setEGLContextClientVersion(3);
-        glView.setEGLConfigChooser(new MsaaConfigChooser());
-        glView.setRenderer(renderer);
-        glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+        surfaceView = new SurfaceView(this);
+        renderer = new FilamentCityRenderer(this, surfaceView, world, sound);
 
         hud = new HudOverlayView(this, world, renderer, new HudOverlayView.Actions() {
             @Override public void onStartLevel(int lv) {
@@ -108,7 +100,7 @@ public class MainActivity extends Activity {
             hud.updateTelemetry(spd, alt, rings, goal, score, combo, hasZip, zx, zy);
 
         FrameLayout root = new FrameLayout(this);
-        root.addView(glView, new FrameLayout.LayoutParams(
+        root.addView(surfaceView, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(hud, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -129,7 +121,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        glView.onResume();
+        if (renderer != null) renderer.onResume();
         sound.start();
     }
 
@@ -143,36 +135,15 @@ public class MainActivity extends Activity {
             }
         }
         sound.stop();
-        glView.onPause();
+        if (renderer != null) renderer.onPause();
     }
 
-    /** 優先啟用 4x MSAA 硬體抗鋸齒與 24-bit 深度緩衝，不支援時自動降級至標準 8888+24bit */
-    private static final class MsaaConfigChooser implements GLSurfaceView.EGLConfigChooser {
-        @Override
-        public EGLConfig chooseConfig(EGL10 egl, EGLDisplay display) {
-            int[][] specs = {
-                {
-                    EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8,
-                    EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_RENDERABLE_TYPE, 4,
-                    EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4, EGL10.EGL_NONE
-                },
-                {
-                    EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8,
-                    EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE
-                },
-                {
-                    EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8,
-                    EGL10.EGL_DEPTH_SIZE, 16, EGL10.EGL_NONE
-                }
-            };
-            int[] num = new int[1];
-            EGLConfig[] configs = new EGLConfig[1];
-            for (int[] spec : specs) {
-                if (egl.eglChooseConfig(display, spec, configs, 1, num) && num[0] > 0 && configs[0] != null) {
-                    return configs[0];
-                }
-            }
-            throw new IllegalStateException("No compatible EGLConfig found");
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (renderer != null) {
+            renderer.destroy();
+            renderer = null;
         }
     }
 }
