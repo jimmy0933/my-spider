@@ -1,6 +1,9 @@
 package com.jimmy.spider.gl;
 
+import android.content.Context;
+import android.content.res.AssetManager;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -11,44 +14,51 @@ import android.graphics.Shader;
 import android.opengl.GLES30;
 import android.opengl.GLUtils;
 
-public final class TextureFactory {
-    public int[] bldAlbedo = new int[6];
-    public int[] bldEmissive = new int[6];
-    public int storefrontTex;
-    public int storefrontEmi;
-    public int[] billboardTex = new int[4];
-    public int roadTex;
-    public int helipadTex;
-    public int redWebTex;
-    public int maskTex;
-    public int chestTex;
-    public int upperArmTex;
-    public int blueSuitTex;
+import java.io.InputStream;
 
-    public void createAll() {
-        int[][] glassPal = {
-            {0xFF3E7CB8, 0xFF1A3E66, 0xFF222C3A, 1}, // 0: 藍寶石玻璃帷幕
-            {0xFF2F445E, 0xFF121D2D, 0xFF161D28, 2}, // 1: 深煙燻鋼構玻璃
-            {0xFF2E7880, 0xFF143C47, 0xFF1B2B32, 3}  // 2: 翡翠綠玻璃帷幕
-        };
-        for (int i = 0; i < 3; i++) {
-            bldAlbedo[i] = makeGlassAlbedo(glassPal[i][0], glassPal[i][1], glassPal[i][2], glassPal[i][3]);
-            bldEmissive[i] = makeGlassEmissive(glassPal[i][3]);
+/**
+ * 載入內建於 APK 的 1024px 寫實建築實景貼圖、Sobel 法線貼圖、精準窗光貼圖與路面/屋頂貼圖，
+ * 並全面啟用硬體各向異性過濾（Anisotropic Filtering）確保遠近皆清晰銳利。
+ */
+public final class TextureFactory {
+    private static final int GL_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE;
+    private static final int GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FF;
+
+    public int[] bldAlbedo = new int[6];
+    public int[] bldNormal = new int[6];
+    public int[] bldEmissive = new int[6];
+    public int[] billboardTex = new int[4];
+    public int roadTex, roadNormal;
+    public int roofTex, roofNormal;
+    public int storefrontTex, storefrontEmi;
+    public int helipadTex;
+    public int redWebTex, maskTex, chestTex, upperArmTex, blueSuitTex;
+
+    private float maxAniso = 1f;
+
+    public void createAll(Context ctx) {
+        String exts = GLES30.glGetString(GLES30.GL_EXTENSIONS);
+        if (exts != null && exts.contains("GL_EXT_texture_filter_anisotropic")) {
+            float[] max = new float[1];
+            GLES30.glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, max, 0);
+            maxAniso = Math.min(16f, Math.max(1f, max[0]));
         }
-        int[][] masPal = {
-            {0xFFC4B8A2, 0xFFDDD3C0, 0xFF453E33, 0, 4}, // 3: 石灰岩經典大廈
-            {0xFF8C4032, 0xFFAA9A88, 0xFF39201A, 1, 5}, // 4: 曼哈頓紅磚公寓
-            {0xFFA8A69E, 0xFFD6D1C5, 0xFF373735, 0, 6}  // 5: Art-Deco 摩天樓
-        };
-        for (int i = 0; i < 3; i++) {
-            bldAlbedo[3 + i] = makeMasonryAlbedo(masPal[i][0], masPal[i][1], masPal[i][2], masPal[i][3] == 1, masPal[i][4]);
-            bldEmissive[3 + i] = makeMasonryEmissive(masPal[i][4]);
+
+        AssetManager am = ctx.getAssets();
+        for (int i = 0; i < 6; i++) {
+            bldAlbedo[i] = loadAsset(am, "textures/bld_" + i + ".jpg", true);
+            bldNormal[i] = loadAsset(am, "textures/bld_" + i + "_nrm.jpg", true);
+            bldEmissive[i] = loadAsset(am, "textures/bld_" + i + "_emi.jpg", true);
         }
+        for (int i = 0; i < 4; i++) {
+            billboardTex[i] = loadAsset(am, "textures/bb_" + i + ".jpg", false);
+        }
+        roadTex = loadAsset(am, "textures/road_alb.jpg", true);
+        roadNormal = loadAsset(am, "textures/road_nrm.jpg", true);
+        roofTex = loadAsset(am, "textures/roof_alb.jpg", true);
+        roofNormal = loadAsset(am, "textures/roof_nrm.jpg", true);
 
         makeStorefrontTextures();
-        for (int i = 0; i < 4; i++) billboardTex[i] = makeBillboardTexture(i);
-
-        roadTex = makeRoadTexture();
         helipadTex = makeHelipadTexture();
 
         Bitmap redBmp = drawRedWebBitmap();
@@ -62,12 +72,21 @@ public final class TextureFactory {
         blueBmp.recycle();
     }
 
-    private static float hash(float n) {
-        double s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
-        return (float) (s - Math.floor(s));
+    private int loadAsset(AssetManager am, String path, boolean repeat) {
+        try (InputStream is = am.open(path)) {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inScaled = false;
+            Bitmap bmp = BitmapFactory.decodeStream(is, null, opts);
+            if (bmp != null) {
+                int id = upload(bmp, repeat);
+                bmp.recycle();
+                return id;
+            }
+        } catch (Throwable ignored) {}
+        return 0;
     }
 
-    private static int upload(Bitmap bmp, boolean repeat) {
+    private int upload(Bitmap bmp, boolean repeat) {
         int[] tex = new int[1];
         GLES30.glGenTextures(1, tex, 0);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0]);
@@ -76,222 +95,43 @@ public final class TextureFactory {
         int wrap = repeat ? GLES30.GL_REPEAT : GLES30.GL_CLAMP_TO_EDGE;
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, wrap);
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, wrap);
+        if (maxAniso > 1f) {
+            GLES30.glTexParameterf(GLES30.GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, maxAniso);
+        }
         GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0);
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
         return tex[0];
     }
 
-    /* ==================== 1024x1024 超精細現代玻璃帷幕 ==================== */
-    private static int makeGlassAlbedo(int baseA, int baseB, int mullion, int seed) {
-        int w = 1024, h = 1024, cols = 10, rows = 16;
-        float cw = w / (float) cols, rh = h / (float) rows;
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        c.drawColor(mullion);
-
-        for (int r = 0; r < rows; r++) {
-            // 樓層間金屬層間板（Spandrel）+ 頂部高光邊緣
-            float ry = r * rh;
-            p.setShader(null);
-            p.setColor(mullion);
-            c.drawRect(0, ry, w, ry + 13, p);
-            p.setColor(0x28FFFFFF);
-            c.drawRect(0, ry, w, ry + 2.5f, p);
-            p.setColor(0x44000000);
-            c.drawRect(0, ry + 11, w, ry + 14, p);
-
-            for (int col = 0; col < cols; col++) {
-                float rnd = hash(r * 31.7f + col * 13.3f + seed * 97f);
-                float rnd2 = hash(r * 17.3f + col * 43.1f + seed * 19f);
-                float x = col * cw + 4, y = ry + 14, pw = cw - 8, ph = rh - 16;
-
-                // 玻璃幕牆雙色天空漸層
-                p.setShader(new LinearGradient(x, y, x + pw * 0.25f, y + ph,
-                    rnd > 0.42f ? baseA : baseB, 0xFF08101C, Shader.TileMode.CLAMP));
-                c.drawRect(x, y, x + pw, y + ph, p);
-                p.setShader(null);
-
-                // 室內百葉窗（不同高度）與辦公隔間深度
-                if (rnd > 0.24f) {
-                    int alpha = (int) ((0.08f + (rnd - 0.24f) * 0.18f) * 255);
-                    p.setColor(Color.argb(alpha, 215, 236, 255));
-                    float blindH = ph * (0.18f + rnd2 * 0.48f);
-                    c.drawRect(x + 2, y + 2, x + pw - 2, y + blindH, p);
-                    // 百葉窗細條紋
-                    p.setColor(0x18000000);
-                    for (float by = y + 6; by < y + blindH; by += 5) {
-                        c.drawRect(x + 2, by, x + pw - 2, by + 1.2f, p);
-                    }
-                }
-                // 辦公室內柱/窗簾暗影
-                if (rnd2 > 0.65f) {
-                    p.setColor(0x2A050A12);
-                    c.drawRect(x + pw * 0.62f, y + 2, x + pw - 2, y + ph - 2, p);
-                }
-                // 玻璃斜向鏡面高光
-                p.setColor(0x18FFFFFF);
-                Path tri = new Path();
-                tri.moveTo(x, y); tri.lineTo(x + pw * 0.58f, y); tri.lineTo(x, y + ph * 0.72f); tri.close();
-                c.drawPath(tri, p);
-                // 鋁合金直框微反光
-                p.setColor(0x24FFFFFF);
-                c.drawRect(col * cw, ry, col * cw + 1.8f, ry + rh, p);
-            }
-        }
-        int id = upload(bmp, true);
-        bmp.recycle();
-        return id;
-    }
-
-    private static int makeGlassEmissive(int seed) {
-        int w = 1024, h = 1024, cols = 10, rows = 16;
-        float cw = w / (float) cols, rh = h / (float) rows;
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
-        Paint p = new Paint();
-        c.drawColor(Color.BLACK);
-        for (int r = 0; r < rows; r++) {
-            boolean floorLit = hash(r * 19.1f + seed * 53f) > 0.34f;
-            for (int col = 0; col < cols; col++) {
-                float rnd = hash(r * 41.3f + col * 17.9f + seed * 111f);
-                if ((floorLit && rnd > 0.36f) || rnd > 0.76f) {
-                    float warmR = hash(r * 7f + col * 23f + seed);
-                    int winCol = warmR > 0.42f ? (rnd > 0.68f ? 0xFFFFE4AE : 0xFFFFBA62)
-                               : (warmR > 0.16f ? 0xFFCFE8FF : 0xFFAEE2FF);
-                    float x = col * cw + 5, y = r * rh + 16, pw = cw - 10, ph = rh - 20;
-                    p.setShader(new LinearGradient(x, y, x, y + ph, 0xFFFFFFFF, winCol, Shader.TileMode.CLAMP));
-                    c.drawRect(x, y, x + pw, y + ph, p);
-                    p.setShader(null);
-                    // 室內剪影隔板讓發光窗更有真實層次
-                    p.setColor(0x38000000);
-                    c.drawRect(x, y + ph * 0.74f, x + pw, y + ph, p);
-                }
-            }
-        }
-        int id = upload(bmp, true);
-        bmp.recycle();
-        return id;
-    }
-
-    /* ==================== 1024x1024 精細石材 / 紅磚 / Art-Deco 立面 ==================== */
-    private static int makeMasonryAlbedo(int wallCol, int trimCol, int darkCol, boolean brick, int seed) {
-        int w = 1024, h = 1024, cols = 8, rows = 10;
-        float cw = w / (float) cols, rh = h / (float) rows;
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
-        Paint p = new Paint();
-        c.drawColor(wallCol);
-
-        int stepY = brick ? 12 : 34;
-        for (int y = 0; y < h; y += stepY) {
-            p.setColor(Color.argb(30, 0, 0, 0));
-            c.drawRect(0, y, w, y + 2f, p);
-            int off = ((y / stepY) % 2 == 1) ? (brick ? 16 : 36) : 0;
-            int stepX = brick ? 32 : 72;
-            for (int x = off; x < w; x += stepX) {
-                float v = hash(x * 3 + y + seed);
-                p.setColor(v > 0.5f ? Color.argb((int) ((v - 0.5f) * 32), 255, 255, 255)
-                                    : Color.argb((int) ((0.5f - v) * 36), 0, 0, 0));
-                c.drawRect(x + 1, y + 2, x + stepX - 2, y + stepY - 1, p);
-            }
-        }
-
-        for (int r = 0; r < rows; r++) {
-            float ry = r * rh;
-            // 樓層裝飾線腳 + 陰影
-            p.setColor(trimCol);
-            c.drawRect(0, ry, w, ry + 8, p);
-            p.setColor(0x36000000);
-            c.drawRect(0, ry + 8, w, ry + 13, p);
-
-            for (int col = 0; col < cols; col++) {
-                float wx = col * cw + 20, wy = ry + 18, ww = cw - 40, wh = rh - 30;
-                // 窗框深凹槽陰影
-                p.setColor(darkCol);
-                c.drawRect(wx - 4, wy - 4, wx + ww + 4, wy + wh + 4, p);
-                // 窗戶玻璃漸層
-                p.setShader(new LinearGradient(wx, wy, wx, wy + wh, 0xFF23364D, 0xFF0A121C, Shader.TileMode.CLAMP));
-                c.drawRect(wx, wy, wx + ww, wy + wh, p);
-                p.setShader(null);
-                // 窗內上緣陰影
-                p.setColor(0x55000000);
-                c.drawRect(wx, wy, wx + ww, wy + 10, p);
-                // 十字窗格
-                p.setColor(trimCol);
-                c.drawRect(wx, wy + wh * 0.48f, wx + ww, wy + wh * 0.48f + 3, p);
-                c.drawRect(wx + ww * 0.48f, wy, wx + ww * 0.48f + 3, wy + wh, p);
-                // 突出石材窗台與下陰影
-                c.drawRect(wx - 7, wy + wh + 2, wx + ww + 7, wy + wh + 9, p);
-                p.setColor(0x40000000);
-                c.drawRect(wx - 5, wy + wh + 9, wx + ww + 5, wy + wh + 14, p);
-            }
-        }
-        int id = upload(bmp, true);
-        bmp.recycle();
-        return id;
-    }
-
-    private static int makeMasonryEmissive(int seed) {
-        int w = 1024, h = 1024, cols = 8, rows = 10;
-        float cw = w / (float) cols, rh = h / (float) rows;
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
-        Paint p = new Paint();
-        c.drawColor(Color.BLACK);
-        for (int r = 0; r < rows; r++) {
-            for (int col = 0; col < cols; col++) {
-                float rnd = hash(r * 29.3f + col * 11.7f + seed * 71f);
-                if (rnd > 0.50f) {
-                    p.setColor(rnd > 0.78f ? 0xFFFFE8B8 : 0xFFFFB55E);
-                    float wx = col * cw + 22, wy = r * rh + 20, ww = cw - 44, wh = rh - 34;
-                    c.drawRect(wx, wy, wx + ww, wy + wh, p);
-                    p.setColor(0x44000000);
-                    c.drawRect(wx, wy + wh * 0.48f, wx + ww, wy + wh * 0.48f + 3, p);
-                }
-            }
-        }
-        int id = upload(bmp, true);
-        bmp.recycle();
-        return id;
-    }
-
-    /* ==================== 大樓一樓商場櫥窗與大廳門面貼圖 ==================== */
     private void makeStorefrontTextures() {
         int w = 512, h = 256;
         Bitmap alb = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Bitmap emi = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas ca = new Canvas(alb), ce = new Canvas(emi);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        ca.drawColor(0xFF2B313B);
+        ca.drawColor(0xFF282E38);
         ce.drawColor(Color.BLACK);
 
-        // 頂部石材楣樑與招牌帶
-        p.setColor(0xFF3E4652);
+        p.setColor(0xFF3A414D);
         ca.drawRect(0, 0, w, 46, p);
-        p.setColor(0xFF1A1F26);
+        p.setColor(0xFF171B22);
         ca.drawRect(0, 44, w, 54, p);
 
-        // 4 個寬大落地玻璃櫥窗與大廳入口
         for (int i = 0; i < 4; i++) {
             float x = i * 128 + 12, ww = 104, y = 62, wh = 166;
-            p.setShader(new LinearGradient(x, y, x, y + wh, 0xFF3D3428, 0xFF181C24, Shader.TileMode.CLAMP));
+            p.setShader(new LinearGradient(x, y, x, y + wh, 0xFF3B3226, 0xFF161A22, Shader.TileMode.CLAMP));
             ca.drawRect(x, y, x + ww, y + wh, p);
             p.setShader(null);
-            // 落地窗反光與金屬門框
             p.setColor(0x22FFFFFF);
             ca.drawRect(x + 4, y + 4, x + 26, y + wh - 4, p);
-            p.setColor(0xFF151920);
+            p.setColor(0xFF14181F);
             ca.drawRect(x + ww * 0.5f - 2, y, x + ww * 0.5f + 2, y + wh, p);
 
-            // 溫暖櫥窗發光
             p.setShader(new LinearGradient(x, y, x, y + wh, 0xFFFFDF9E, 0xFFCC8238, Shader.TileMode.CLAMP));
             ce.drawRect(x + 4, y + 4, x + ww - 4, y + wh - 12, p);
             p.setShader(null);
         }
-        // 底部花崗岩基座
-        p.setColor(0xFF232830);
+        p.setColor(0xFF20252D);
         ca.drawRect(0, 228, w, h, p);
 
         storefrontTex = upload(alb, true);
@@ -300,131 +140,7 @@ public final class TextureFactory {
         emi.recycle();
     }
 
-    /* ==================== 時代廣場風格高解析發光廣告看板 ==================== */
-    private static int makeBillboardTexture(int style) {
-        int w = 512, h = 256;
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        int[][] grads = {
-            {0xFF061B38, 0xFF0EA5E9},
-            {0xFF3A0618, 0xFFF43F5E},
-            {0xFF2E1404, 0xFFF59E0B},
-            {0xFF052B2B, 0xFF14B8A6}
-        };
-        p.setShader(new LinearGradient(0, 0, w, h, grads[style][0], grads[style][1], Shader.TileMode.CLAMP));
-        c.drawRect(0, 0, w, h, p);
-        p.setShader(null);
-
-        // 幾何動感設計元素
-        p.setColor(0x38FFFFFF);
-        c.drawCircle(w * 0.78f, h * 0.45f, 92, p);
-        p.setColor(0x66FFFFFF);
-        c.drawCircle(w * 0.78f, h * 0.45f, 52, p);
-
-        // 科技感跑馬燈線條與都會文字塊
-        p.setColor(0xEEFFFFFF);
-        c.drawRoundRect(32, 42, 260, 74, 8, 8, p);
-        p.setColor(0xAAFFFFFF);
-        c.drawRoundRect(32, 92, 200, 114, 6, 6, p);
-        c.drawRoundRect(32, 130, 150, 148, 6, 6, p);
-
-        // 底部霓虹新聞跑馬條
-        p.setColor(0xCC060A14);
-        c.drawRect(0, h - 42, w, h, p);
-        p.setColor(grads[style][1]);
-        c.drawRect(0, h - 44, w, h - 40, p);
-        p.setColor(0xDDFFFFFF);
-        for (int x = 24; x < w - 24; x += 68) {
-            c.drawRoundRect(x, h - 26, x + 44, h - 14, 4, 4, p);
-        }
-
-        // 外框金屬線
-        p.setStyle(Paint.Style.STROKE);
-        p.setColor(0x88FFFFFF);
-        p.setStrokeWidth(6);
-        c.drawRect(3, 3, w - 3, h - 3, p);
-
-        int id = upload(bmp, false);
-        bmp.recycle();
-        return id;
-    }
-
-    /* ==================== 1024x1024 精細柏油路面、人行道與斑馬線 ==================== */
-    private static int makeRoadTexture() {
-        int w = 1024, h = 1024;
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        c.drawColor(0xFF1A1E24);
-
-        // 細緻柏油顆粒與微濕路面質感
-        for (int i = 0; i < 14000; i++) {
-            float x = hash(i * 1.13f) * w, y = hash(i * 2.71f) * h;
-            int v = 20 + (int) (hash(i * 3.91f) * 28);
-            p.setColor(Color.rgb(v, v + 1, v + 3));
-            c.drawRect(x, y, x + 2.5f, y + 2.5f, p);
-        }
-
-        float pad = w * (9f / 58f);
-        float blk = w - pad * 2f;
-
-        // 車道輪胎磨耗痕跡
-        p.setColor(0x16000000);
-        c.drawRect(0, pad * 0.28f, w, pad * 0.72f, p);
-        c.drawRect(0, h - pad * 0.72f, w, h - pad * 0.28f, p);
-        c.drawRect(pad * 0.28f, 0, pad * 0.72f, h, p);
-        c.drawRect(w - pad * 0.72f, 0, w - pad * 0.28f, h, p);
-
-        // 人行道混凝土磚與路緣石
-        p.setColor(0xFF6B727D);
-        c.drawRect(pad, pad, pad + blk, pad + blk, p);
-        p.setStyle(Paint.Style.STROKE);
-        p.setColor(0xFF939BA8);
-        p.setStrokeWidth(7);
-        c.drawRect(pad + 3.5f, pad + 3.5f, pad + blk - 3.5f, pad + blk - 3.5f, p);
-        p.setColor(0x28000000);
-        p.setStrokeWidth(2f);
-        for (float i = pad; i <= w - pad; i += 38) {
-            c.drawLine(i, pad, i, h - pad, p);
-            c.drawLine(pad, i, w - pad, i, p);
-        }
-        p.setStyle(Paint.Style.FILL);
-
-        // 雙黃線
-        p.setColor(0xFFDDA628);
-        c.drawRect(0, 4, w, 9, p); c.drawRect(0, h - 9, w, h - 4, p);
-        c.drawRect(4, 0, 9, h, p); c.drawRect(w - 9, 0, w - 4, h, p);
-
-        // 白色虛線車道
-        p.setColor(0xC4EEF4FC);
-        for (float i = pad + 34; i < w - pad - 34; i += 54) {
-            c.drawRect(i, pad * 0.5f, i + 26, pad * 0.5f + 4.5f, p);
-            c.drawRect(i, h - pad * 0.5f, i + 26, h - pad * 0.5f + 4.5f, p);
-            c.drawRect(pad * 0.5f, i, pad * 0.5f + 4.5f, i + 26, p);
-            c.drawRect(w - pad * 0.5f, i, w - pad * 0.5f + 4.5f, i + 26, p);
-        }
-
-        // 十字路口斑馬線 + 停止線
-        p.setColor(0xD8EEF4FC);
-        for (float k = 22; k < pad - 14; k += 18) {
-            c.drawRect(pad + 10, k, pad + 44, k + 9, p);
-            c.drawRect(w - pad - 44, k, w - pad - 10, k + 9, p);
-            c.drawRect(pad + 10, h - k - 9, pad + 44, h - k, p);
-            c.drawRect(w - pad - 44, h - k - 9, w - pad - 10, h - k, p);
-        }
-        // 人孔蓋細節
-        p.setColor(0xFF2D333B);
-        c.drawCircle(pad * 0.65f, pad * 0.65f, 11, p);
-        c.drawCircle(w - pad * 0.65f, h - pad * 0.65f, 11, p);
-
-        int id = upload(bmp, true);
-        bmp.recycle();
-        return id;
-    }
-
-    private static int makeHelipadTexture() {
+    private int makeHelipadTexture() {
         Bitmap bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -484,7 +200,7 @@ public final class TextureFactory {
         return bmp;
     }
 
-    private static int makeMaskTexture() {
+    private int makeMaskTexture() {
         int w = 512, h = 512;
         Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
@@ -522,7 +238,7 @@ public final class TextureFactory {
         return id;
     }
 
-    private static int makeChestTexture(Bitmap redBmp, Bitmap blueBmp) {
+    private int makeChestTexture(Bitmap redBmp, Bitmap blueBmp) {
         int w = 512, h = 512;
         Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
@@ -621,7 +337,7 @@ public final class TextureFactory {
         c.restore();
     }
 
-    private static int makeUpperArmTexture(Bitmap redBmp, Bitmap blueBmp) {
+    private int makeUpperArmTexture(Bitmap redBmp, Bitmap blueBmp) {
         int w = 256, h = 256;
         Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);

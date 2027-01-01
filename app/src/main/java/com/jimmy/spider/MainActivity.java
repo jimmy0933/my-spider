@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
         world.loadLevel(1); // 標題背景預設展示電影感夕陽摩天樓群
         world.mode = CityWorld.MODE_TITLE;
 
-        renderer = new CityRenderer(world, sound);
+        renderer = new CityRenderer(this, world, sound);
 
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(3);
