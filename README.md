@@ -1,27 +1,21 @@
-# 蜘蛛人 3D（Skyline Web-Swinger）
+# 蜘蛛人 3D（Native OpenGL ES 3.0）
 
-寫實風格 3D 開放城市蜘蛛人動作遊戲。在摩天大樓林立的 3D 寫實都市中，自由向不同建築物發射蛛絲擺盪、鎖定高樓屋頂射絲飛躍（Web-Zip）、沿著玻璃帷幕飛簷走壁，穿梭於晨光、夕陽與霓虹夜城。
+純原生 Android 寫實 3D 開放城市蜘蛛人動作遊戲（零 WebView、純 Java + OpenGL ES 3.0 + 原生 `AudioTrack` 音效引擎）。
+在摩天大樓林立的寫實都市中，自由對不同建築物射絲擺盪、鎖定高樓屋頂射絲飛躍（Web-Zip）、沿著玻璃帷幕飛簷走壁，街道上並有行駛中的寫實車流（含紐約計程車）與漫步人行道的市民路人。
 
-畫面使用 three.js r159 即時 3D PBR 渲染（即時陰影、環境反射貼圖、程式化高解析建築與戰衣貼圖），全部檔案內建於 APK 裡，無須網路即可遊玩。
+## 原生架構（`app/src/main/java/com/jimmy/spider/`）
 
-## 專案結構
-
-遊戲位於 `app/src/main/assets/`，Android 版以全螢幕橫向 WebView 封裝：
-
-- `index.html`：寫實戰術風格選單、3D 鎖定準星、速度/高度儀表 HUD 與觸控操作介面
-- `logic.js`：全 3D 城市區塊生成、建築碰撞、3D 鐘擺射絲擺盪物理、屋頂鎖定飛躍、飛簷走壁、任務檢查點與程式化音效
-- `view.js`：Three.js r159 寫實 3D 渲染引擎（摩天大樓 PBR 材質、關節骨架蜘蛛人角色、動態天空與環境反光、車流、蛛絲與風速特效）
-- `main.js`：攝影機軌道控制、觸控搖桿、點擊建物直接射絲、鍵盤/滑鼠輸入與主迴圈
-- `three.min.js`：three.js r159（MIT 授權，見 `three.LICENSE.txt`）
-
-## 操作方式
-
-- **手機觸控**：左側虛擬搖桿移動、拖曳畫面旋轉視角、**按住建築物**直接對該點射絲擺盪，或使用右側「擺盪」、「飛躍」、「跳躍」按鈕。
-- **電腦鍵盤 / 滑鼠**：`WASD` / 方向鍵移動、滑鼠拖曳旋轉視角、**左鍵按住建築物**射絲擺盪、`Shift` / 右鍵自動對前方高樓射絲擺盪、`E` / `K` 鎖定屋頂射絲飛躍、`Space` 跳躍 / 擺盪加速彈射、`P` / `Esc` 暫停。
+- `MainActivity.java`：全螢幕橫向沉浸式 Activity，啟用 4x MSAA 硬體抗鋸齒 OpenGL ES 3.0 `GLSurfaceView`
+- `gl/ShaderProgram.java`：GLSL 300 es PBR 菲涅爾天空反射、2048px PCF 軟陰影貼圖、ACES 色調映射、高度大氣霧與動態雲層星空 Shader
+- `gl/TextureFactory.java`：原生高解析（512×512）程式化 PBR 貼圖（玻璃帷幕與夜間發光窗、石材/紅磚立面、柏油路面與斑馬線、經典紅藍蜘蛛人放射狀面罩與前後蜘蛛戰衣）
+- `gl/Mesh.java`：OpenGL ES 3.0 VAO/VBO 幾何模型建構器（真實比例 UV 建築、雕塑人頭、V 型運動員軀幹、立體杏仁眼與五指手掌）
+- `gl/SpiderManRig.java`：經典蜘蛛人關節骨架與平滑阻尼混合動畫系統（落地緩衝、奔跑過彎傾角、流暢鐘擺擺盪與空翻）
+- `gl/CityRenderer.java`：雙 Pass（陰影貼圖 + PBR 主場景）原生 3D 渲染器，繪製百棟摩天大樓、64 輛多部件車輛與 96 位行走路人
+- `game/CityWorld.java`：3D 城市生成、碰撞、鐘擺擺盪、屋頂飛躍、飛簷走壁與車流/行人模擬
+- `game/SoundEngine.java`：原生 `AudioTrack` 即時合成風切聲、射絲 *THWIP!*、飛躍與落地音效
+- `ui/HudOverlayView.java`：原生硬體加速 Canvas 戰術儀表、3D 屋頂鎖定準星、虛擬類比搖桿與多點觸控
 
 ## 發佈新版（build release）
 
-1. **先放 key**：Settings → Secrets and variables → Actions，需要這 4 個：
-   `KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`
-2. 打標籤：`git tag v2.0.0 && git push origin v2.0.0`
-3. Actions 會建置簽章 APK、發佈 release，並自動刪除所有舊 release 與舊 tag，只留最新一個。
+1. 打標籤：`git tag v5.0.0 && git push origin v5.0.0`
+2. GitHub Actions 會自動建置簽章 APK、發佈 release，並只保留最新一個版本。
