@@ -1,6 +1,6 @@
 # 街道家具與標線（由 build_city.py 執行）：紅綠燈、公車站、變電箱、標線型人行道、停止線、機車停等區、箭頭、人孔蓋
 TSET = {(t[0], t[1]) for t in trees}
-SG = lin('#8d9693', .3); DK_ = lin('#22262a', .2); GRN = lin('#3f8f63', .2); RED_ = lin('#c9413a', .25); nstreet = {}
+SG = lin('#8d9693', .3); DK_ = lin('#22262a', .2); GRN = lin('#3f8f63', .2); RED_ = lin('#c9413a', .25); nstreet = {}; POLES = []
 def cnt(k): nstreet[k] = nstreet.get(k, 0) + 1
 def unit(a, b): L = math.dist(a, b) or 1; return (b[0] - a[0]) / L, (b[1] - a[1]) / L
 def rect(c, d, l, w, col, y=.036):   # 沿 d 方向長 l、寬 w 的色塊
@@ -96,7 +96,7 @@ for r in near_:
             elif bigr and u < .6:
                 for j, cc in ((-.3, '#1d7a46'), (.3, '#c02c24')): X, Z = x + math.cos(a) * j, z - math.sin(a) * j; v.box(X, .85, Z, .46, .9, .42, lin(cc, .4), a); v.box(X, .2, Z, .2, .4, .2, lin(cc, .3), a, False)
                 cnt('郵筒')
-            elif not bigr and u < .3: v.cyl(x, 0, z, .11, 7.6, lin('#a7a49b'), 7, .085, False); v.box(x, 6.9, z, 1.5, .1, .1, lin('#8d8a82'), a); v.cyl(x + .3, 5.7, z, .2, .7, lin('#9aa09d', .2), 7); cnt('電線桿')
+            elif not bigr and u < .3: v.cyl(x, 0, z, .11, 7.6, lin('#a7a49b'), 7, .085, False); v.box(x, 6.9, z, 1.5, .1, .1, lin('#8d8a82'), a); v.cyl(x + .3, 5.7, z, .2, .7, lin('#9aa09d', .2), 7); cnt('電線桿'); POLES.append((x, z))
             elif not bigr and u < .42: v.cyl(x, 0, z, .05, 2.4, lin('#e07a22', .3), 6, None, False); v.box(x, 2.6, z, .7, .7, .06, lin('#e07a22', .3), a); v.box(x, 2.6, z, .56, .56, .1, lin('#c9d6de', .9), a); cnt('反射鏡')
 # 大馬路邊：路緣石、紅線、行道樹下的綠籬
 LG = [lin(c, 0) for c in ('#ffffff', '#e6f0d8', '#d4e2c4', '#f4ecd0')]

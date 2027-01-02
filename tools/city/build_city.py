@@ -219,12 +219,16 @@ for o in pq.read_table(SRC + '/buildings.parquet').to_pylist():
         if g is None or g.area < 30: continue
     raw.append(('o' + o['id'], g, {'building': 'yes'})); add_ += 1
 log('補上衛星辨識建築', add_)
-temples = []
+temples = []; canopies = []
 for i, p, t in raw:
     k = t.get('building')
-    if not k or k in ('roof', 'construction', 'no') or num(t.get('layer')) < 0 or t.get('location') == 'underground': continue
-    if not lodP.contains(p.centroid): continue
     n = t.get('name', '')
+    if not k or k == 'no' or t.get('location') == 'underground' or not lodP.contains(p.centroid): continue
+    if num(t.get('layer')) < 0 and (k in ('transportation', 'train_station') or any(w in n for w in ('地下', '捷運', '停車'))): continue      # 其他標成地下層的其實都是地面上的大樓
+    if k == 'roof':
+        if 25 < p.area < 5000 and areaP.contains(p.centroid) and '轉換段' not in n: canopies.append((clean(p), 4.6))
+        continue
+    if k == 'train_station' and areaP.contains(p.centroid): canopies.append((clean(p), 18.0)); continue
     if n == '主樓' and t.get('building') == 'hotel': continue      # 圓山大飯店主樓另外建模
     sub = [parts[j] for j in ptree.query(p) if parts[j][0].representative_point().within(p)]
     cov = sum(q.area for q, _ in sub)
@@ -243,6 +247,7 @@ for b in blds:
         if o is b or j in drop or o['base'] > 0 or b['base'] > 0: continue
         if b['p'].intersection(o['p']).area > .8 * b['p'].area and (o['h'] > b['h'] or (o['h'] == b['h'] and j < b['id'])): drop.add(b['id']); break
 blds = [b for b in blds if b['id'] not in drop]
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'infill.py')).read())
 # 建築不可擋在高架路上
 deckU = unary_union([LineString(r['p']).buffer(r['w'] / 2 + .6) for r in roads if r['br']])
 blds = [b for b in blds if b['p'].intersection(deckU).area < 6 or b['h'] < DECK - 2]
@@ -448,6 +453,7 @@ for n, t in ntags.items():
         strip((c[0] - d[0] * 1.7, c[1] - d[1] * 1.7), (c[0] + d[0] * 1.7, c[1] + d[1] * 1.7), .5, .04, WHITE)
 
 # 空地畫成停車格
+STALLS = []
 for g in getattr(base.intersection(area), 'geoms', [base]):
     if g.area < 330: continue
     lot = g.difference(unary_union([b['p'] for b in [blds[j] for j in btree.query(g)]]).buffer(1.2)).buffer(-2.0) if len(btree.query(g)) else g.buffer(-2.0)
@@ -461,7 +467,9 @@ for g in getattr(base.intersection(area), 'geoms', [base]):
             for iu in range(int(Lu // 2.6)):
                 for o in (0, 5.2):
                     A_ = e[0] + u_ * (iu * 2.6 + .6) + v_ * (iv * 16 + 2 + o); B_ = A_ + v_ * 4.8
-                    if q.contains(LineString([A_, B_])) and inside(*A_): strip(A_, B_, .1, .035, WHITE)
+                    if q.contains(LineString([A_, B_])) and inside(*A_):
+                        strip(A_, B_, .1, .035, WHITE); m_ = (A_ + B_) / 2 + u_ * 1.3
+                        if q.contains(Point(m_).buffer(2.2)): STALLS.append((m_[0], m_[1], math.atan2(-v_[1], v_[0])))
 
 # 高架道路
 CONC, CONC2 = lin('#a9a7a1', 0), lin('#8c8a85', 0); decks = []
@@ -687,6 +695,7 @@ for r in near_:
             if hsh('pk', r['id'], sd, k // 9) > (.12 if r['c'] != 'residential' else .08) or k % 9 > 6 or not inside(x, z, -5) or jd(x, z) < r['w'] * .5 + 7 or not free(x, z, 1.0): continue
             scooter(M(VCOL, x, z, True), x, z, a + math.pi / 2 * sd + .12, SC[int(hsh('pc', round(x, 1), round(z, 1)) * 7)]); parked += 1
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'streets.py')).read())
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'life.py')).read())
 proto = Mesh(); scooter(proto, 0, 0, math.pi / 2, lin('#e8e8e6', .5), True)
 
 # 廟宇：橘瓦燕尾屋頂
@@ -738,17 +747,19 @@ if lp is not None:
 # ---------------------------------------------------------------- 遠景（方向真實、距離壓近）
 far = Mesh(); plane = Mesh(); G1 = lin('#4f6b45', 0)
 plane.quad([(-9000, -3, 9000), (9000, -3, 9000), (9000, -3, -9000), (-9000, -3, -9000)], [(0, 0)] * 4, (0, 1, 0), lin('#7d7c76', 0))
-def hill(f0, f1, R, H, seed, col):
-    n = 60
+def hill(f0, f1, R, H, seed, col):      # 山稜有大小起伏，樹林深淺柔和漸變
+    n, m = 220, 12
+    def pt(a, k):
+        t = f0 + (f1 - f0) * a / n; e = max(0, math.sin(math.pi * a / n)) ** .6; q = k / m; s_ = a * 60 / n
+        hh = H * e * (.60 + .22 * math.sin(s_ * .5 + seed) + .12 * math.sin(s_ * 1.3 + seed * 2) + .05 * math.sin(s_ * 3.1 + seed + q * 2) + .025 * math.sin(s_ * 7.3 + q * 5))
+        r = R + q * 420 + 26 * math.sin(s_ * 2.3 + q * 4) * (1 - q); return (math.sin(t) * r, hh * math.sin(q * math.pi / 2) ** .9 - .5, -math.cos(t) * r)
+    G_ = [[pt(i, j) for j in range(m + 1)] for i in range(n + 1)]
     for i in range(n):
-        for j in range(4):
-            def pt(a, k):
-                t = f0 + (f1 - f0) * a / n; e = math.sin(math.pi * a / n) ** .6; hh = H * e * (.62 + .25 * math.sin(a * .5 + seed) + .13 * math.sin(a * 1.3 + seed * 2)); q = k / 4
-                r = R + q * 420; return (math.sin(t) * r, hh * math.sin(q * math.pi / 2) - .5, -math.cos(t) * r)
-            q = [pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)]; nn = np.cross(np.array(q[1]) - q[0], np.array(q[3]) - q[0])
+        for j in range(m):
+            q = [G_[i][j], G_[i + 1][j], G_[i + 1][j + 1], G_[i][j + 1]]; nn = np.cross(np.array(q[1]) - q[0], np.array(q[3]) - q[0])
             if nn[1] < 0: q = q[::-1]; nn = -nn
-            far.quad(q, [(0, 0)] * 4, nn, mul(col, .8 + .4 * hsh(i, j, seed)))
-hill(-1.35, 1.15, 2700, 330, 1, lin('#5b7a62', 0)); hill(1.9, 2.9, 2900, 210, 5, lin('#5f7d60', 0))
+            far.quad(q, [(0, 0)] * 4, (nn[0], nn[1] + .6 * np.linalg.norm(nn), nn[2]), mul(col, .92 + .10 * math.sin(i * .21 + seed) * math.sin(j * .9 + i * .05) + .10 * hsh(i, j, seed)))
+hill(-1.35, 1.15, 2700, 330, 1, lin('#4a6350', 0)); hill(1.9, 2.9, 2900, 210, 5, lin('#4d6652', 0))
 def grand(x, y, z, s):   # 圓山大飯店
     R, G, W = lin('#b3261c', .15), lin('#d98a2b', .2), lin('#efe2c8', 0)
     far.box(x, y + 6 * s, z, 124 * s, 14 * s, 44 * s, W); far.box(x, y + 36 * s, z, 104 * s, 48 * s, 32 * s, R)

@@ -80,7 +80,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     private static final String[] ENV_PREFIX = {"day", "sunset", "night"};
     private static final float[] IBL_INTENSITY = {56000f, 50000f, 23000f};
     private static final float[] SUN_INTENSITY = {104000f, 102000f, 16000f};
-    private static final float[] SHUTTER = {125f, 150f, 165f};
+    private static final float[] SHUTTER = {140f, 150f, 165f};
     private static final float[][] SUN_COLOR = {
         {1.0f, 0.95f, 0.86f},
         {1.0f, 0.62f, 0.34f},
@@ -184,6 +184,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         final ArrayList<NearChunk> near = new ArrayList<>();
         ArrayList<CityTiles.Mesh> pending;      // 已讀好、等著分批上傳
         boolean requested, ready;
+        long retryAt;
         float dist(float x, float z) {
             float dx = Math.max(0f, Math.max(i * CityTiles.SIZE - x, x - (i + 1) * CityTiles.SIZE));
             float dz = Math.max(0f, Math.max(j * CityTiles.SIZE - z, z - (j + 1) * CityTiles.SIZE));
@@ -511,12 +512,14 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         TextureSampler repS = makeSampler(TextureSampler.WrapMode.REPEAT);
 
         Texture front = loadTexture("textures/tw_front.webp", true);
+        Texture grain = loadTexture("textures/ground.webp", false);
         for (int i = 0; i < FACADES.length; i++) {
             MaterialInstance mi = track(matFacade.createInstance());
             mi.setParameter("albedoMap", loadTexture("textures/tw_" + FACADES[i] + (i >= PHOTO0 ? ".webp" : ".png"), true), repS);
             float[] cl = i >= PHOTO0 ? CELLS[i - PHOTO0] : new float[]{4, 4, 0};
             mi.setParameter("cells", cl[0], cl[1], cl[2]);
             mi.setParameter("normalMap", loadTexture("textures/tw_" + FACADES[i] + "_nrm.jpg", false), repS);
+            mi.setParameter("grain", grain, repS);
             mi.setParameter("frontMap", front, makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE));
             miFacade[i] = mi;
         }
@@ -524,7 +527,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         miSign = track(matSign.createInstance());
         miSign.setParameter("glyphMap", loadGlyphs(), makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE));
         miGround = track(matGround.createInstance());
-        miGround.setParameter("detail", loadTexture("textures/ground.webp", false), repS);
+        miGround.setParameter("detail", grain, repS);
         miLeaf = track(matLeaf.createInstance());
         miLeaf.setParameter("albedoMap", loadTexture("textures/leaf.webp", true), makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE));
         aerial = new AerialMap(appContext, assets, engine, miGround);
@@ -924,7 +927,9 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         for (Object[] a; (a = arrived.poll()) != null; ) {
             Tile t = tiles.get((String) a[0]);
             @SuppressWarnings("unchecked") ArrayList<CityTiles.Mesh> m = (ArrayList<CityTiles.Mesh>) a[1];
-            if (t != null && t.requested && !t.ready && t.pending == null && !m.isEmpty()) t.pending = m;
+            if (t == null || !t.requested || t.ready || t.pending != null) continue;
+            if (m.isEmpty()) { t.requested = false; t.retryAt = System.nanoTime() + 3_000_000_000L; }      // 讀取失敗，稍後重試，不要擋住其他區塊
+            else t.pending = m;
         }
         Tile want = null, up = null;
         float bw = TILE_LOAD, bu = 1e9f;
@@ -934,7 +939,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             if (t.requested && d > TILE_DROP && (t.ready || t.pending != null)) { dropTile(t); continue; }
             if (t.requested && !t.ready && t.pending == null) busy = true;
             if (t.pending != null && d < bu) { bu = d; up = t; }
-            if (!t.requested && d < bw && tileSource.available.contains(CityTiles.name(t.i, t.j))) { bw = d; want = t; }
+            if (!t.requested && d < bw && System.nanoTime() > t.retryAt && tileSource.available.contains(CityTiles.name(t.i, t.j))) { bw = d; want = t; }
         }
         if (up != null) uploadTile(up, bu < 1f ? 12 : 2);      // 人就在這一塊裡面時優先補齊
         if (want != null && !busy) {

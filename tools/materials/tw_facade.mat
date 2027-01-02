@@ -1,5 +1,5 @@
 material { name : tw_facade, shadingModel : lit, flipUV : false, requires : [ uv0, color, tangents ],
-  parameters : [ { type : sampler2d, name : albedoMap }, { type : sampler2d, name : normalMap }, { type : sampler2d, name : frontMap }, { type : float, name : glow }, { type : float, name : litRatio }, { type : float3, name : cells } ] }
+  parameters : [ { type : sampler2d, name : albedoMap }, { type : sampler2d, name : normalMap }, { type : sampler2d, name : frontMap }, { type : sampler2d, name : grain }, { type : float, name : glow }, { type : float, name : litRatio }, { type : float3, name : cells } ] }
 fragment {
   float h21(highp vec2 p) { highp vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   // 騎樓：視線穿過柱子間的開口，再走 3 公尺才碰到店面；地磚與天花板也照實際角度算
@@ -27,6 +27,11 @@ fragment {
     if (materialParams.litRatio > 1.5) { arcade(uv, t, c, m); return; }
     highp vec2 cell = floor(uv * materialParams.cells.xy) + floor(c.a * 255.0) * 7.0; float a = h21(cell), b = h21(cell + 19.7);
     float lit = step(1.0 - materialParams.litRatio, a); vec2 f = fract(uv * materialParams.cells.xy); float photo = materialParams.cells.z;
+    // 近看補上磁磚與水泥的顆粒，遠看有雨水痕與深淺不均，牆腳較髒
+    highp vec3 wp = getUserWorldPosition(); highp vec3 wn = getWorldGeometricNormalVector(); highp vec2 wq = vec2(wp.x * wn.z - wp.z * wn.x, wp.y); float dist = length(getWorldPosition() - getWorldCameraPosition());
+    vec3 g1 = texture(materialParams_grain, wq * 0.9).rgb, g2 = texture(materialParams_grain, wq * vec2(0.11, 0.017) + 0.3).rgb;
+    float fine = mix(0.62 + 0.76 * g1.r, 1.0, clamp(dist / 45.0, 0.0, 1.0)), stain = 0.80 + 0.40 * g2.b, foot = 1.0 - 0.28 * exp(-max(0.0, wp.y) * 1.1);
+    t.rgb *= mix(fine * stain * foot, 1.0, g);
     vec3 warm = mix(vec3(1.0, 0.70, 0.36), vec3(0.80, 0.90, 1.0), step(0.62, b));
     m.baseColor.rgb = mix(t.rgb * c.rgb, t.rgb * mix(0.75, 0.95, photo), g);
     m.roughness = mix(0.86, mix(0.10, 0.22, photo), g); m.reflectance = mix(0.4, 0.85, g); m.metallic = 0.0;

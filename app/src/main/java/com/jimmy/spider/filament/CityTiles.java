@@ -45,7 +45,8 @@ final class CityTiles {
     void request(String name, Done done) {
         worker.execute(() -> {
             ArrayList<Mesh> m = null;
-            try { m = read(assets, name); } catch (IOException | RuntimeException e) { Log.e("CityTiles", "tile " + name, e); }
+            try { m = read(assets, name); }
+            catch (IOException | RuntimeException | OutOfMemoryError e) { Log.e("CityTiles", "tile " + name, e); }      // 記憶體不足也要回報，否則後面的區塊全都等不到
             done.onTile(name, m == null ? new ArrayList<>() : m);
         });
     }
