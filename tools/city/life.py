@@ -21,8 +21,8 @@ def car(v, x, z, a, col, k):     # k：0 轎車 1 休旅 2 廂型車；車頭朝
             R = [W_(f + .42 * math.cos(t), s * (ww - .006), .3 + .42 * math.sin(t)) for t in [i * math.pi / 5 for i in range(6)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 6, N_(0, 0, s), lin('#0d0e10'), [i for j in range(1, 5) for i in (0, j, j + 1)], (c_, 0, -s_))
     for f in (-1.38, 1.4):
         for s in (1, -1):
-            R = [W_(f + .33 * math.cos(t), s * (ww + .004), .33 + .33 * math.sin(t)) for t in [i * math.pi / 3 for i in range(6)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 6, N_(0, 0, s), TYR, [i for j in range(1, 5) for i in (0, j, j + 1)], (c_, 0, -s_))
-            R = [W_(f + .19 * math.cos(t), s * (ww + .012), .33 + .19 * math.sin(t)) for t in [i * math.pi / 2 for i in range(4)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 4, N_(0, 0, s), lin('#9da1a4', GLOSS), [i for j in range(1, 3) for i in (0, j, j + 1)], (c_, 0, -s_))
+            R = [W_(f + .33 * math.cos(t), s * (ww + .004), .33 + .33 * math.sin(t)) for t in [i * math.pi / 5 for i in range(10)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 10, N_(0, 0, s), TYR, [i for j in range(1, 9) for i in (0, j, j + 1)], (c_, 0, -s_))
+            R = [W_(f + .19 * math.cos(t), s * (ww + .012), .33 + .19 * math.sin(t)) for t in [i * math.pi / 4 for i in range(8)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 8, N_(0, 0, s), lin('#7d8184', GLOSS), [i for j in range(1, 7) for i in (0, j, j + 1)], (c_, 0, -s_))
     def face(f, s, q0, q1, y0, y1, c): R = [W_(f, q0, y0), W_(f, q1, y0), W_(f, q1, y1), W_(f, q0, y1)]; v.quad(R if s < 0 else [R[1], R[0], R[3], R[2]], U4, N_(s, 0, 0), c)
     for s in (1, -1):
         q = sorted((s * .45, s * .76)); face(L + .07, 1, *q, .54, .68, LMP); face(-L - .07, -1, *q, .62, .8, TLP)
