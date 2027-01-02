@@ -10,11 +10,19 @@ def car(v, x, z, a, col, k):     # k：0 轎車 1 休旅 2 廂型車；車頭朝
     if k == 2: L, body, cab, roof = 2.2, [(-2.2, .3, .84), (-2.25, 1.0, .85), (2.0, 1.0, .85), (2.25, .7, .8), (2.25, .3, .8)], [(-2.22, 1.0, .83), (-2.1, 1.75, .76), (1.25, 1.75, .76), (2.0, 1.0, .82)], [(-2.1, 1.74, .78), (-2.05, 1.86, .74), (1.1, 1.86, .74), (1.26, 1.74, .78)]
     elif k == 1: L, body, cab, roof = 2.2, [(-2.2, .34, .88), (-2.25, .95, .9), (.95, 1.0, .9), (2.05, .9, .86), (2.25, .62, .82), (2.22, .34, .82)], [(-2.15, .96, .86), (-1.85, 1.5, .7), (.1, 1.55, .7), (.95, 1.0, .84)], [(-1.9, 1.5, .72), (-1.75, 1.61, .66), (-.05, 1.63, .66), (.14, 1.54, .72)]
     else: L, body, cab, roof = 2.25, [(-2.25, .32, .84), (-2.3, .82, .86), (-1.55, .92, .87), (.85, .9, .87), (2.05, .74, .82), (2.28, .52, .78), (2.25, .28, .78)], [(-1.75, .9, .82), (-.95, 1.36, .66), (.05, 1.39, .66), (.95, .88, .82)], [(-1.0, 1.35, .68), (-.85, 1.44, .62), (-.05, 1.46, .62), (.1, 1.38, .68)]
-    hull(body, col); hull(cab, GLS); hull(roof, col)
+    hull(body, col, [mul(col, .8)] + [col] * (len(body) - 3) + [mul(col, .8)]); hull(cab, col, [GLS, col, GLS])
+    (b0, t0, t1, b1) = cab; lp = lambda p, q, f: tuple(p[i] + (q[i] - p[i]) * f for i in range(3))      # 側窗嵌在車身色的窗框裡，看得到門柱
+    for w0, w1 in (((.64, .95),) if k == 2 else ((.07, .49), (.53, .95))):
+        R = [lp(lp(b0, b1, f), lp(t0, t1, f), g) for f, g in ((w0, .1), (w1, .1), (w1, .88), (w0, .88))]
+        for s in (1, -1): Q = [W_(p, s * (w + .012), y) for p, y, w in R]; v.quad(Q if s > 0 else [Q[1], Q[0], Q[3], Q[2]], U4, N_(0, .2, s), GLS)
+    ww = max(p[2] for p in body) + .012
+    for f in (-1.38, 1.4):       # 輪拱
+        for s in (1, -1):
+            R = [W_(f + .42 * math.cos(t), s * (ww - .006), .3 + .42 * math.sin(t)) for t in [i * math.pi / 5 for i in range(6)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 6, N_(0, 0, s), lin('#0d0e10'), [i for j in range(1, 5) for i in (0, j, j + 1)], (c_, 0, -s_))
     for f in (-1.38, 1.4):
         for s in (1, -1):
-            R = [W_(f + .33 * math.cos(t), s * .885, .33 + .33 * math.sin(t)) for t in [i * math.pi / 3 for i in range(6)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 6, N_(0, 0, s), TYR, [i for j in range(1, 5) for i in (0, j, j + 1)], (c_, 0, -s_))
-            R = [W_(f + .19 * math.cos(t), s * .895, .33 + .19 * math.sin(t)) for t in [i * math.pi / 2 for i in range(4)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 4, N_(0, 0, s), lin('#9da1a4', GLOSS), [i for j in range(1, 3) for i in (0, j, j + 1)], (c_, 0, -s_))
+            R = [W_(f + .33 * math.cos(t), s * (ww + .004), .33 + .33 * math.sin(t)) for t in [i * math.pi / 3 for i in range(6)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 6, N_(0, 0, s), TYR, [i for j in range(1, 5) for i in (0, j, j + 1)], (c_, 0, -s_))
+            R = [W_(f + .19 * math.cos(t), s * (ww + .012), .33 + .19 * math.sin(t)) for t in [i * math.pi / 2 for i in range(4)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 4, N_(0, 0, s), lin('#9da1a4', GLOSS), [i for j in range(1, 3) for i in (0, j, j + 1)], (c_, 0, -s_))
     def face(f, s, q0, q1, y0, y1, c): R = [W_(f, q0, y0), W_(f, q1, y0), W_(f, q1, y1), W_(f, q0, y1)]; v.quad(R if s < 0 else [R[1], R[0], R[3], R[2]], U4, N_(s, 0, 0), c)
     for s in (1, -1):
         q = sorted((s * .45, s * .76)); face(L + .07, 1, *q, .54, .68, LMP); face(-L - .07, -1, *q, .62, .8, TLP)
@@ -29,7 +37,7 @@ def park(x, z, a, always=False):
     if not all(free(x + dx * o, z + dz * o, .95) for o in (-1.5, 1.5)) or waterP.contains(Point(x, z)) or deckP.contains(Point(x, z)) or any(roadP.contains(Point(x + dx * o, z + dz * o)) for o in (-2, 0, 2)): return      # 不可以停在馬路上
     if not always and any(abs(x - p) < 2.4 and abs(z - q) < 2.4 for i in (-1, 0, 1) for j in (-1, 0, 1) for p, q in taken.get((int(x // 10) + i, int(z // 10) + j), ())): return
     tk = (x // 240, z // 240); PERT[tk] = PERT.get(tk, 0) + 1
-    if PERT[tk] > 90: return        # 每 240 公尺見方最多 90 台，手機才跑得動
+    if PERT[tk] > 75: return        # 每 240 公尺見方最多 75 台，手機才跑得動
     CGRID.setdefault(g, []).append((x, z)); u = hsh('ck', round(x, 1), round(z, 1)); car(M(VCOL, x, z, True), x, z, a + (math.pi if hsh('cd', round(x), round(z)) < .5 and always else 0), CARC[int(hsh('cc', round(x, 1), round(z, 1)) * len(CARC))], 0 if u < .55 else 1 if u < .88 else 2); npark += 1; PARKED.append((round(x), round(z)))
 for r in near_:
     if r['c'] not in ('residential', 'unclassified', 'living_street', 'service'): continue

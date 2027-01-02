@@ -271,7 +271,7 @@ public final class CityWorld {
             spawnCar(c, 0f);
             cars.add(c);
         }
-        for (int i = 0; i < 56; i++) {
+        for (int i = 0; i < 60; i++) {
             Pedestrian ped = new Pedestrian();
             ped.speed = 1.0f + rnd.nextFloat() * 0.7f;
             ped.walkPhase = rnd.nextFloat() * T2;

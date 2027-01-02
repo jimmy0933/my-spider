@@ -55,7 +55,14 @@ for g in getattr(lots, 'geoms', [lots]):
     for a, b in zip(q, q[1:]):
         L = math.dist(a, b); m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
         if L < 3 or not edge_.contains(Point(m)): continue
-        d = unit(a, b); gap = 5.5 if L > 9 else 0; runs = [(0, L - gap)] if gap else [(0, L)]
+        d = unit(a, b); rn_ = redg[roadEdge.nearest(Point(m))]
+        if rn_['c'] in ('primary', 'secondary', 'tertiary') and Point(m).distance(LineString(rn_['p'])) < rn_['w'] / 2 + 9 and not (u < .1 and not pk):      # 大馬路旁是開放廣場：只放矮花台
+            for e in np.arange(2.5, L - 2.5, 9.0):
+                x, z = a[0] + d[0] * e, a[1] + d[1] * e
+                if not all(free(x + d[0] * k, z + d[1] * k, .8) and not roadP.contains(Point(x + d[0] * k, z + d[1] * k)) for k in (-1.9, 0, 1.9)) or busy(x, z, 2.4): continue
+                M(VCOL, x, z, True).box(x, .22, z, 3.8, .44, 1.1, lin('#9c978c', .15), math.atan2(-d[1], d[0])); hedge((x - d[0] * 1.75, z - d[1] * 1.75), (x + d[0] * 1.75, z + d[1] * 1.75), 0, .95, .85, LG[int(hsh('pb', round(x), round(z)) * 4)]); taken.setdefault((int(x // 10), int(z // 10)), []).append((x, z))
+            continue
+        gap = 5.5 if L > 9 else 0; runs = [(0, L - gap)] if gap else [(0, L)]
         if pk and not signed and gap:
             x, z = a[0] + d[0] * (L - gap + .5), a[1] + d[1] * (L - gap + .5); signed = True; M(VCOL, x, z, True).cyl(x, 0, z, .07, 3.0, SG, 6, None, False); yw = math.atan2(-d[1], d[0]); M(VCOL, x, z, True).box(x, 3.5, z, .9, 1.9, .2, lin('#d9dbd8', .2), yw)
             for sg in (1, -1): nn = (-d[1] * sg, d[0] * sg); sign(x + nn[0] * .13, 3.5, z + nn[1] * .13, (nn[1], -nn[0]), nn, .84, 1.84, '停車場', '#f2c21f', 3, 'v')
@@ -68,7 +75,7 @@ for g in getattr(lots, 'geoms', [lots]):
                 elif u < .45:      # 綠色鐵皮圍籬
                     v.box(x, H / 2, z, w_, H, .07, lin('#3f7f5f', .25), yaw); v.box(x, H, z, w_, .08, .14, lin('#d8dad4', .3), yaw); v.box(x, .12, z, w_, .24, .16, lin('#9a978c'), yaw)
                     for e in np.arange(1.5, w_, 3.0): X, Z = a[0] + d[0] * (t0 + e), a[1] + d[1] * (t0 + e); v.box(X, H / 2, Z, .07, H - .1, .13, lin('#356e52', .25), yaw, False)
-                else: v.box(x, H / 2, z, w_, H, .2, lin('#a8a296', .05), yaw); v.box(x, H + .04, z, w_, .08, .3, lin('#8b877c', .05), yaw); hedge((x - d[0] * w_ / 2, z - d[1] * w_ / 2), (x + d[0] * w_ / 2, z + d[1] * w_ / 2), .55, H + .35, .8, LG[int(u * 97) % 4])
+                else: v.box(x, H / 2, z, w_, H, .2, lin('#a8a296', .05), yaw); v.box(x, H + .04, z, w_, .08, .3, lin('#8b877c', .05), yaw)
                 hx, hz, tx, tz = d[0] * w_ / 2, d[1] * w_ / 2, -d[1] * .1, d[0] * .1; FENCES.append(([(x - hx - tx, z - hz - tz), (x + hx - tx, z + hz - tz), (x + hx + tx, z + hz + tz), (x - hx + tx, z - hz + tz)], 0, H, 0))
     if not pk and u > .3:        # 荒地上的雜樹
         bx = g.bounds

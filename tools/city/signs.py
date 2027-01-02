@@ -102,7 +102,7 @@ def sign(x, y, z, r, n, w, h, text, bg, tc, mode, depth=.16):
                 if mode == 'h': quad(p, -g / 2, p + a, g / 2, .03, uv(ch))
                 else: quad(-g / 2, -p - a, g / 2, -p, .03, uv(ch), True)
             p += a
-AH = 2048
+AH = 2160
 def backing(x, y, z, r, w, h, d, col): M(VCOL, x, z, True).box(x, y, z, w, h, d, lin(col, .2), math.atan2(-r[1], r[0]))
 
 WT = STRtree([LineString([w[1], w[2]]) for w in walls]); hslot, vslot, used = {}, {}, {}
@@ -153,6 +153,8 @@ for i, ks in byb.items():
     if L < 5: continue
     tp = b['kind'] == 'temple'; H_ = 1.1 if tp else min(2.4, b['h'] * .1, L * .9 / len(n) / .78); y = (4.4 if tp else b['h'] - H_ * .75 - .3) + b['e']; W_ = min(L * .95, len(n) * H_ * .86 + .6); mx, mz = (a[0] + c[0]) / 2, (a[1] + c[1]) / 2
     sign(mx + ox * .3, y, mz + oz * .3, r, (ox, oz), W_, H_, n, '#8e1b16' if tp else '#22304a', 1 if tp else 0, 'h'); backing(mx + ox * .11, y, mz + oz * .11, r, W_ + .05, H_ + .05, .2, '#3c3e42'); bn += 1
+for ch in '微笑單車捷運站停場0123456789今日特餐歡迎光臨營業中現做便當手工水餃外帶九折牛肉麵珍珠奶茶午間套新品上市' + ''.join(t.get('name', '') for t in ntags.values() if t.get('railway') in ('station', 'halt')):
+    if ord(ch) in CMAP: G(ch)
 log('橫式招牌', cntH, '直式招牌', cntV, '遮雨棚', aw, '大樓名', bn, '用字', len(glyph))
 assert (len(glyph) + 1) / PER < AH // CELL, '字型圖集放不下'
 im = Image.new('L', (AW, AH), 0); d_ = ImageDraw.Draw(im)

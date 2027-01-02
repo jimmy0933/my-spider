@@ -619,7 +619,8 @@ def build_b(b):
             x, z = pts_.pop(0); W = min(6, math.sqrt(inner.area) * .5); r_ = affinity.rotate(box(x - W / 2, z - W / 2, x + W / 2, z + W / 2), -math.degrees(yaw), origin=(x, z))
             if p.buffer(-.4).contains(r_): extras.append((r_, h + e0, h + e0 + 3.4, mul(tc[:3] + (0,), .9), yaw, x, z, W, W)); pts_ = [o for o in pts_ if not r_.buffer(1.3).contains(Point(o))]
         for x, z in pts_[:1 + int(ar / 160)][:4]:   # 不鏽鋼水塔
-            y_ = h + e0; v.box(x, y_ + .45, z, 1.3, .9, 1.3, CONC2, yaw, False); v.cyl(x, y_ + .9, z, .85, 1.7, lin('#d5dade', GLOSS), 8, None, False); v.cyl(x, y_ + 2.6, z, .85, .3, lin('#c5cbd0', GLOSS), 8, .1, False)
+            if any(math.dist((x, z), q) < 16 for q in ((-557, 362), (3001, -2934), (-495, 485))): continue      # 關卡起點附近留空，才不會擋住鏡頭
+            y_ = h + e0; v.box(x, y_ + .45, z, 1.3, .9, 1.3, CONC2, yaw, False); v.cyl(x, y_ + .9, z, .85, 1.7, lin('#b4babd', GLOSS), 12, None, False); v.cyl(x, y_ + 2.6, z, .85, .3, lin('#a8afb3', GLOSS), 12, .1, False)
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'arcade.py')).read())
 def work(k):
     global meshes, LOD
@@ -711,9 +712,10 @@ for r in near_:
             if hsh('pk', r['id'], sd, k // 9) > (.12 if r['c'] != 'residential' else .08) or k % 9 > 6 or not inside(x, z, -5) or jd(x, z) < r['w'] * .5 + 7 or not free(x, z, 1.0): continue
             scooter(M(VCOL, x, z, True), x, z, a + math.pi / 2 * sd + .12, SC[int(hsh('pc', round(x, 1), round(z, 1)) * 7)]); parked += 1
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'streets.py')).read())
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'landmarks_street.py')).read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'life.py')).read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'paint.py')).read())
-proto = Mesh(); scooter(proto, 0, 0, math.pi / 2, lin('#e8e8e6', .5), True)
+proto = Mesh(); scooter(proto, 0, 0, -math.pi / 2, lin('#e8e8e6', .5), True)
 
 # 廟宇：橘瓦燕尾屋頂
 def temple(p, name):
@@ -872,7 +874,7 @@ def nm(s):
     return nmi[s]
 W = []
 def w(f, *a): W.append(struct.pack('>' + f, *a))
-sol = [(b['arc'][3], 0.0, ARC_H, nm(b['name'])) for b in blds if 'arc' in b] + FENCES + [(b['q'], ARC_H, b['h'], nm(b['name'])) for b in blds if 'arc' in b] + [(b['q'], b['base'] + b['e'] - (4 if b['e'] and not b['base'] else 0), b['h'] + b['e'], nm(b['name'])) for b in blds if b['det'] and 'arc' not in b] + [(list(r.exterior.coords)[:-1], y0, y1, 0) for r, y0, y1, *_ in extras] + [(q, y0, y1, nm(k)) for q, y0, y1, k in decks] + [(q, y0, y1, nm(k)) for q, y0, y1, k in HOTEL]
+sol = [(b['arc'][3], 0.0, ARC_H, nm(b['name'])) for b in blds if 'arc' in b] + FENCES + BOXES + [(b['q'], ARC_H, b['h'], nm(b['name'])) for b in blds if 'arc' in b] + [(b['q'], b['base'] + b['e'] - (4 if b['e'] and not b['base'] else 0), b['h'] + b['e'], nm(b['name'])) for b in blds if b['det'] and 'arc' not in b] + [(list(r.exterior.coords)[:-1], y0, y1, 0) for r, y0, y1, *_ in extras] + [(q, y0, y1, nm(k)) for q, y0, y1, k in decks] + [(q, y0, y1, nm(k)) for q, y0, y1, k in HOTEL]
 w('I', len(sol))
 for q, y0, y1, k in sol:
     a = sum(q[i][0] * q[(i + 1) % len(q)][1] - q[(i + 1) % len(q)][0] * q[i][1] for i in range(len(q)))
@@ -890,20 +892,20 @@ for r in roads:
 w('I', len(NI)); [w('fff', *v[1:]) for v in NI.values()]
 w('I', len(E)); [w('IIfBBH', *e) for e in E]
 # 行人路徑
-walks = []
+walks = []; roadWalk = prep(unary_union([roadU.buffer(-.1)] + [LineString([a, b]).buffer(r['w'] / 2) for r in roads for a, b, ya, yb in zip(r['p'], r['p'][1:], r['y'], r['y'][1:]) if min(ya, yb) < 2.5 and max(ya, yb) > 0 and math.dist(a, b) > .01]))      # 行人路線碰到任何車道就切斷
 for r in ground:
     if r['c'] in ('service', 'busway') or r['c'] in HW or not areaP.intersects(LineString(r['p'])): continue
     o = r['w'] / 2 + (1.9 if r['c'] in ('primary', 'secondary', 'tertiary') else .2)
     for s in (-1, 1):
-        D = densify(r['p'], r['y'], 3.0); run = []
+        D = densify(r['p'], r['y'], 3.0); run = []; roads_ = roadWalk
         for a, b in zip(D, D[1:]):
             q = offs(a[:2], b[:2], s * o)[0]
-            ok = inside(*q, -12) and not waterP.contains(Point(q)) and free(*q, .35) and (not run or math.dist(run[-1], q) < 6)
+            ok = inside(*q, -12) and not roads_.contains(Point(q)) and not waterP.contains(Point(q)) and free(*q, .35) and (not run or math.dist(run[-1], q) < 6)
             if ok: run.append(q)
             if not ok or b is D[-1]:
                 if len(run) > 4: walks += [(run[i], run[min(len(run) - 1, i + 8)]) for i in range(0, len(run) - 4, 8)]
                 run = []
-walks = [x for x in walks if LineString(x).length > 8 and not any(blds[j]['p'].intersects(LineString(x)) for j in btree.query(LineString(x)))]
+walks = [x for x in walks if LineString(x).length > 8 and not roadWalk.intersects(LineString(x)) and not any(LineString(x).distance(Point(p)) < 1.7 for q, *_ in BOXES for p in q if abs(p[0] - x[0][0]) < 40 and abs(p[1] - x[0][1]) < 40) and not any(blds[j]['p'].intersects(LineString(x)) for j in btree.query(LineString(x)))]
 w('I', len(walks)); [w('ffff', *a, *b) for a, b in walks]
 w('I', len(trees)); [w('fff', *t) for t in trees]
 # 光環：大馬路上空

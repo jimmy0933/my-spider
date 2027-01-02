@@ -14,7 +14,10 @@ fragment {
     float crack = 1.0 - 0.28 * smoothstep(0.46, 0.20, t2.b) * smoothstep(0.35, 0.65, t3.r + t3.b * 0.5);
     vec3 base = c.rgb * (0.82 + 0.9 * d + 0.9 * (e - 0.11));
     base = mix(base, c.rgb * (0.35 + 1.3 * t1.r) * macro * crack, tar);
-    base = mix(base, c.rgb * (0.10 + 1.8 * t1.g) * (0.80 + 0.40 * t3.b), walk);
+    // 人行道：30 公分方磚，磚縫近看才有；每塊深淺略不同
+    highp vec2 tq = p.xz / 0.3; highp vec2 tf = abs(fract(tq) - 0.5), tw = fwidth(tq); float fadeT = 1.0 - smoothstep(0.15, 0.55, max(tw.x, tw.y));
+    float joint = max(smoothstep(0.470 - tw.x, 0.485, tf.x), smoothstep(0.470 - tw.y, 0.485, tf.y)) * fadeT; highp vec2 ti = floor(tq); float tone = fract(sin(dot(mod(ti, 97.0), vec2(12.9898, 78.233))) * 43.7585) - 0.5;
+    base = mix(base, c.rgb * (0.62 + 0.76 * t1.r) * (0.78 + 0.44 * t3.b) * (0.90 + 0.2 * t2.b) * (1.0 + 0.16 * tone * fadeT) * (1.0 - 0.38 * joint), walk);
     base = mix(base, mix(c.rgb, vec3(0.16), smoothstep(0.56, 0.72, t1.r * 0.5 + t2.b * 0.62) * 0.75) * (0.6 + 0.8 * t1.r), paint);
     highp vec2 q = materialParams.aerialMap.xy + p.xz * materialParams.aerialMap.zw;
     vec3 a0 = texture(materialParams_aerial0, q).rgb, a1 = texture(materialParams_aerial1, q * 0.25).rgb, a2 = texture(materialParams_aerial2, q * 0.0625).rgb;
