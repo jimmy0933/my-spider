@@ -757,6 +757,10 @@ public final class CityWorld {
         }
 
         resolveBuildings(prevX, prevY, prevZ);
+        if (swinging) {          // 被牆或天花板擋住時把絲放長，不然下一步會被瞬間拉走
+            float tx = px - ancX, ty = py + 1.4f - ancY, tz = pz - ancZ;
+            ropeLen = Math.max(ropeLen, (float) Math.sqrt(tx * tx + ty * ty + tz * tz));
+        }
         tick++;
         if (tick % 6 == 0 || zipping) updateZipTarget();
         if (tick % 15 == 0) updateGuide();
@@ -820,6 +824,14 @@ public final class CityWorld {
             grounded = true; onBuilding = floor; wallRunning = false;
         }
 
+        // 騎樓、高架橋底下往上跳：頭頂到天花板就停住
+        for (int k = 0; k < c; k++) {
+            CityMap.Solid b = map.hits[k];
+            if (b.base > 2f && prevY + 1.6f <= b.base + 0.02f && py + 1.6f > b.base && b.contains(px, pz)) {
+                py = b.base - 1.61f; if (vy > 0f) vy = 0f;
+            }
+        }
+
         // 2. 牆壁：推回外側
         for (int pass = 0; pass < 3; pass++) {
             boolean moved = false;
@@ -834,7 +846,8 @@ public final class CityWorld {
                 px = nearOut[0] + nx * (R + 0.002f); pz = nearOut[1] + nz * (R + 0.002f);
                 float vn = vx * nx + vz * nz;
                 if (vn < 0f) { vx -= vn * nx * 1.15f; vz -= vn * nz * 1.15f; }
-                hitNx = nx; hitNz = nz; hitB = b; moved = true;
+                if (hitB == null || b.h >= hitB.h) { hitNx = nx; hitNz = nz; hitB = b; }
+                moved = true;
             }
             if (!moved) break;
         }

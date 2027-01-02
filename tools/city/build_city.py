@@ -380,11 +380,11 @@ wood = unary_union([wood, hill_]).difference(unary_union([roadU, laneU, water, r
 parks = U(lambda t: t.get('leisure') in ('park', 'garden', 'golf_course') or t.get('landuse') in ('grass', 'meadow', 'recreation_ground', 'cemetery') or t.get('natural') == 'grassland').intersection(lodA).difference(unary_union([roadU, water, wood, rwy]))
 pitch = U(lambda t: t.get('leisure') in ('pitch', 'track')).intersection(lodA).difference(unary_union([roadU, walkU, laneU, water]))
 plaza = U(lambda t: t.get('highway') in ('pedestrian', 'footway') and t.get('area') == 'yes').intersection(lodA)
-parks = parks.difference(unary_union([walkU, laneU, pitch, plaza])); wood = wood.difference(unary_union([walkU, pitch])); walkU = unary_union([walkU, plaza.difference(roadU)]).difference(unary_union([laneU, water, rwy, pitch, wood]))
+parks = unary_union([parks, unary_union(GREENS).difference(unary_union([roadU, water, wood, rwy]))]); parks = parks.difference(unary_union([walkU, laneU, pitch, plaza])); wood = wood.difference(unary_union([walkU, pitch])); walkU = unary_union([walkU, plaza.difference(roadU)]).difference(unary_union([laneU, water, rwy, pitch, wood]))
 base = unary_union([tb for _, _, tb, _ in TILES_]).difference(unary_union([roadU, walkU, laneU, parks, pitch, water, rwy, wood]).buffer(.01))
 chunked(GROUND, base, 0, lin('#a09b90', .1)); chunked(GROUND, laneU, 0, lin('#85817a', .2)); chunked(GROUND, parks, 0, lin('#5d7a42', 0)); chunked(GROUND, pitch, 0, lin('#a5533c', .1))
 chunked(GROUND, wood, 0, lin('#3f5c34', 0), .22); chunked(GROUND, rwy, 0, lin('#55575a', .2))
-chunked(GROUND, walkU, 0, lin('#b3a99c', .15)); chunked(GROUND, roadU, 0, lin('#7f7c77', .3))
+chunked(GROUND, walkU, 0, lin('#9d958a', .15)); chunked(GROUND, roadU, 0, lin('#7f7c77', .3))
 WY = -2.2; wbank = prep(waterF.boundary.buffer(1.2))
 chunked(GROUND, waterF, WY, lin('#3c5a58', 1))
 for g in getattr(water, 'geoms', [water]):      # 河岸與橋側
@@ -557,6 +557,7 @@ def build_b(b):
     st = b['st'] = style(b); p, q, h, base = b['p'], b['q'], b['h'], b['base']; i = b['id']; e0 = b['e']
     pal = TILES; tc = pal[int(hsh('c', i) * len(pal))]
     if st in FAC and st >= P_MUST: tc = mul(tc, 1.0); k_ = .62 if st in OLD else .25; tc = tuple(1 - (1 - v) * k_ for v in tc[:3]) + (0,)
+    if st in OLD or st == P_SIDE: g_ = .66 + .26 * hsh('age', b['id']); tc = mul(tc, g_)          # 老公寓外牆日曬雨淋，深淺不一
     if b['kind'] == 'temple': tc = lin('#c9503a')
     seed = hsh('seed', i); tc = (tc[0], tc[1], tc[2], seed)
     lodm = st; sinks = [ML(lodm, *b['c'])] + ([M(lodm, *b['c'])] if not b['det'] and tile_of(*b['c']) in DET else [])
@@ -564,7 +565,8 @@ def build_b(b):
     if not b['det']: return
     shop0 = base == 0 and b['kind'] not in ('temple', 'school', 'church') and h > 7.5
     n = len(q)
-    for a, c in zip(q, q[1:] + q[:1]):
+    arc = b.get('arc')
+    for qk, (a, c) in enumerate(zip(q, q[1:] + q[:1])):
         L = math.dist(a, c)
         if L < .15: continue
         N = (c[1] - a[1], 0, -(c[0] - a[0])); nl = L; ox, oz = N[0] / nl, N[2] / nl
@@ -583,7 +585,8 @@ def build_b(b):
         if b['kind'] == 'temple': mt = F_BLANK
         def wall(mat, ya, yb, u0, u1, va, vb, col):
             M(mat, *m).quad([(c[0], ya + e0 - (4 if ya == 0 and e0 else 0), c[1]), (a[0], ya + e0 - (4 if ya == 0 and e0 else 0), a[1]), (a[0], yb + e0, a[1]), (c[0], yb + e0, c[1])], [(u0, va), (u1, va), (u1, vb), (u0, vb)], N, col)
-        if gf: wall(F_SHOP, 0, gf, 0, max(1, round(L / 4.0)) / 4, 1, 0, (tc[0] * .9, tc[1] * .9, tc[2] * .9, tc[3]))
+        if gf and arc and qk in arc[0]: wall(F_BLANK, ARC_H, gf, 0, L / 12, .08, 0, tc)
+        elif gf: wall(F_SHOP, 0, gf, 0, max(1, round(L / 4.0)) / 4, 1, 0, (tc[0] * .9, tc[1] * .9, tc[2] * .9, tc[3]))
         ya = max(y0, gf)
         if mt == F_BLANK: wall(F_BLANK, ya, h, 0, L / 12, (h - ya) / 12, 0, tc)
         else:
@@ -594,6 +597,7 @@ def build_b(b):
         if L > 1.2: M(VCOL, *m).quad([(a[0], h + e0, a[1]), (c[0], h + e0, c[1]), (c[0], h + e0 + .9, c[1]), (a[0], h + e0 + .9, a[1])], [(0, 0)] * 4, (-N[0], 0, -N[2]), mul(tc[:3] + (0,), .8))
         if L > 1.2: wall(F_BLANK, h, h + .9, 0, L / 12, .08, 0, tc)
         if face and L > 2.6 and dist < 9 and base == 0: walls.append((i, a, c, (ox, oz), L, dist, rd['name'], h, e0, bool(gf), b['kind']))
+    if arc: build_arc(b, tc)
     # 屋頂
     rc = mul([lin('#9fa09b'), lin('#a3937f'), lin('#8fa08c'), lin('#b0aca4')][int(hsh('r', i) * 4)], 1); flat(GROUND, p, h + e0 + .02, (rc[0], rc[1], rc[2], .05))
     ar = p.area; rp = p.representative_point()
@@ -616,6 +620,7 @@ def build_b(b):
             if p.buffer(-.4).contains(r_): extras.append((r_, h + e0, h + e0 + 3.4, mul(tc[:3] + (0,), .9), yaw, x, z, W, W)); pts_ = [o for o in pts_ if not r_.buffer(1.3).contains(Point(o))]
         for x, z in pts_[:1 + int(ar / 160)][:4]:   # 不鏽鋼水塔
             y_ = h + e0; v.box(x, y_ + .45, z, 1.3, .9, 1.3, CONC2, yaw, False); v.cyl(x, y_ + .9, z, .85, 1.7, lin('#d5dade', GLOSS), 8, None, False); v.cyl(x, y_ + 2.6, z, .85, .3, lin('#c5cbd0', GLOSS), 8, .1, False)
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'arcade.py')).read())
 def work(k):
     global meshes, LOD
     meshes, LOD = {}, {}
@@ -676,14 +681,25 @@ def scooter(v, x, z, a, col, rider=False):
         for f in (-.62, .62): ex([(f + .25 * math.cos(t), .25 + .25 * math.sin(t)) for t in [k_ * math.pi / 3 for k_ in range(6)]], .1, K)
         ex([(-.92, .52), (-.5, .34), (-.16, .3), (-.1, .66), (-.86, .72)], .3, col); ex([(.38, .3), (.56, .3), (.62, .62), (.5, 1.0), (.4, 1.0)], .34, col); B0 = [(-.2, .26), (.44, .26), (.44, .34), (-.2, .34)]; ex(B0, .3, K)
         ex([(-.84, .72), (-.06, .68), (-.12, .8), (-.84, .84)], .26, K); ex([(.4, .98), (.48, 1.0), (.38, 1.06)], .62, K); ex([(.5, .8), (.64, .76), (.56, .9)], .2, lin('#f4f1e2', .5)); ex([(-.95, .56), (-.85, .56), (-.88, .7)], .18, lin('#b01c18', .5)); return
-    def B(f, y, w, h, l, c, sd=0): v.box(x + f * c_ + sd * s_, y, z - f * s_ + sd * c_, l, h, w, c, a)
-    for f in (-.62, .62): B(f, .24, .12, .46, .44, K)
-    B(-.38, .52, .34, .34, .85, col); B(.12, .28, .34, .1, .6, K); B(.5, .62, .36, .62, .14, col); B(-.35, .74, .28, .1, .72, K)
-    B(.56, 1.0, .62, .06, .08, K); B(.6, .92, .2, .16, .12, lin('#fff6d8', GLOW)); B(-.84, .6, .2, .1, .05, lin('#ff3020', GLOW))
-    if rider:
-        B(-.28, 1.08, .42, .58, .26, lin('#3a5f8a')); B(-.02, .8, .36, .16, .5, lin('#33373f')); B(.2, .52, .36, .5, .14, lin('#33373f'))
-        for sd in (-.24, .24): B(.14, 1.12, .1, .1, .62, lin('#3a5f8a'), sd)
-        v.cyl(x - .24 * c_, 1.4, z + .24 * s_, .15, .2, lin('#f2f2f2', .5), 10); v.cyl(x - .24 * c_, 1.6, z + .24 * s_, .15, .09, lin('#f2f2f2', .5), 10, .08)
+    scooter(v, x, z, a, col)
+    def cap(p, q, r0, r1, c, n=8, kx=1.0):      # 兩點之間的圓滑肢體；座標 (前, 高, 側)
+        p, q = np.array(p, float), np.array(q, float); w = q - p; L = np.linalg.norm(w); w /= L; u = np.cross(w, (0, 0, 1) if abs(w[2]) < .9 else (0, 1, 0)); u /= np.linalg.norm(u); k = np.cross(w, u)
+        T = lambda P: (x + P[0] * c_ + P[2] * s_, P[1], z - P[0] * s_ + P[2] * c_); D = lambda N: (N[0] * c_ + N[2] * s_, N[1], -N[0] * s_ + N[2] * c_)
+        R = [(-r0 * .8, r0 * .55), (0, r0), (L, r1), (L + r1 * .8, r1 * .55)]; ring = lambda h, r: [p + w * h + (u * math.cos(t) + k * math.sin(t) * kx) * r for t in [i * 2 * math.pi / n for i in range(n)]]
+        G_ = [ring(*r) for r in R]
+        for g, e in zip(G_, G_[1:]):
+            for i in range(n):
+                j = (i + 1) % n; m_ = (i + .5) * 2 * math.pi / n; N = u * math.cos(m_) + k * math.sin(m_); Q = [g[i], g[j], e[j], e[i]]
+                if np.dot(np.cross(Q[1] - Q[0], Q[3] - Q[0]), N) < 0: Q = [Q[1], Q[0], Q[3], Q[2]]
+                v.quad([T(t) for t in Q], [(0, 0)] * 4, D(N), c)
+        for g, sg in ((G_[0], -1), (G_[-1], 1)):
+            g = g if np.dot(np.cross(g[1] - g[0], g[2] - g[0]), w) * sg > 0 else g[::-1]; v.poly([T(t) for t in g], [(0, 0)] * n, D(w * sg), c, [q for i in range(1, n - 1) for q in (0, i, i + 1)], D(u))
+    JK, PT_, SK, HM = lin('#3a4a5e'), lin('#23262c'), lin('#c99b7c'), lin('#e9e9e6', .5)
+    cap((-.34, .92, 0), (-.2, 1.34, 0), .17, .19, JK, 8, 1.15); cap((-.19, 1.42, 0), (-.17, 1.5, 0), .07, .07, SK, 6)
+    for sd in (-1, 1):
+        cap((-.3, .88, .1 * sd), (.14, .84, .15 * sd), .105, .08, PT_); cap((.14, .84, .15 * sd), (.2, .42, .13 * sd), .078, .055, PT_); cap((.18, .38, .13 * sd), (.34, .37, .13 * sd), .05, .045, K, 6)
+        cap((-.2, 1.34, .2 * sd), (.06, 1.1, .27 * sd), .075, .06, JK, 6); cap((.06, 1.1, .27 * sd), (.38, 1.08, .25 * sd), .055, .045, JK, 6); cap((.38, 1.08, .25 * sd), (.44, 1.08, .25 * sd), .045, .04, K, 6)
+    cap((-.16, 1.58, 0), (-.16, 1.66, 0), .145, .13, HM, 10); cap((-.1, 1.56, 0), (-.06, 1.57, 0), .11, .1, lin('#15181c', .5), 8)
 SC = [lin(c, .5) for c in ('#e8e8e6', '#2b2d31', '#b8322c', '#2f5f96', '#5f8f7a', '#d8b23c', '#8d9196')]
 parked = 0
 for r in near_:
@@ -696,6 +712,7 @@ for r in near_:
             scooter(M(VCOL, x, z, True), x, z, a + math.pi / 2 * sd + .12, SC[int(hsh('pc', round(x, 1), round(z, 1)) * 7)]); parked += 1
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'streets.py')).read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'life.py')).read())
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'paint.py')).read())
 proto = Mesh(); scooter(proto, 0, 0, math.pi / 2, lin('#e8e8e6', .5), True)
 
 # 廟宇：橘瓦燕尾屋頂
@@ -855,7 +872,7 @@ def nm(s):
     return nmi[s]
 W = []
 def w(f, *a): W.append(struct.pack('>' + f, *a))
-sol = [(b['q'], b['base'] + b['e'] - (4 if b['e'] and not b['base'] else 0), b['h'] + b['e'], nm(b['name'])) for b in blds if b['det']] + [(list(r.exterior.coords)[:-1], y0, y1, 0) for r, y0, y1, *_ in extras] + [(q, y0, y1, nm(k)) for q, y0, y1, k in decks] + [(q, y0, y1, nm(k)) for q, y0, y1, k in HOTEL]
+sol = [(b['arc'][3], 0.0, ARC_H, nm(b['name'])) for b in blds if 'arc' in b] + FENCES + [(b['q'], ARC_H, b['h'], nm(b['name'])) for b in blds if 'arc' in b] + [(b['q'], b['base'] + b['e'] - (4 if b['e'] and not b['base'] else 0), b['h'] + b['e'], nm(b['name'])) for b in blds if b['det'] and 'arc' not in b] + [(list(r.exterior.coords)[:-1], y0, y1, 0) for r, y0, y1, *_ in extras] + [(q, y0, y1, nm(k)) for q, y0, y1, k in decks] + [(q, y0, y1, nm(k)) for q, y0, y1, k in HOTEL]
 w('I', len(sol))
 for q, y0, y1, k in sol:
     a = sum(q[i][0] * q[(i + 1) % len(q)][1] - q[(i + 1) % len(q)][0] * q[i][1] for i in range(len(q)))

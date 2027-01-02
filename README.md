@@ -40,7 +40,7 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 
 `veil.bin` 是空拍影像被打馬賽克（機場、管制區）的範圍，用 `python3 tools/city/veil.py app/src/main/assets/city/veil.bin` 產生；只有 0/1 格子，不含影像。
 `matc` 版本要跟 Filament 一樣是 1.70.0。
-地圖沒畫到的房子，先用建照套繪圖補（`tools/city/infill.py`），再把老街廓裡的空缺依隔壁的方向與樓高補上民宅；補的民宅是推估的，不是實際測繪。`infill_skip.json` 是對照空拍後確認不是房子、不要補的位置。
+地圖沒畫到的房子，先用建照套繪圖補（`tools/city/infill.py`），再補上對照空拍找到、地圖卻沒有的屋頂；樓高依隔壁推估，不是實際測繪。`land.json` 是比對結果（方正的房屋輪廓與綠地輪廓，不含影像）。`arcade.py` 做騎樓，`paint.py` 做路面文字與空地圍籬。
 
 沒有高度資料的建築用樓層數或類型估算；外牆照片取自台北街頭的真實大樓與公寓，但不是每一棟自己的照片；店家位置以地圖資料為準，可能缺漏或過時。
 
@@ -84,4 +84,4 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 ## 發佈新版
 
 1. 先確認 repo 已設定 4 個簽章 secrets（缺少時 workflow 會停下並提醒）。
-2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.5.0`）；只會保留最新的 release。
+2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.6.0`）；只會保留最新的 release。

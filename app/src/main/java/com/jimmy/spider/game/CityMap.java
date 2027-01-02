@@ -22,6 +22,9 @@ public final class CityMap {
     /** 道路與人行步道依 120 公尺分格，找附近的路不必掃過整個行政區 */
     private int[][] edgeBucket, walkBucket;
 
+    /** 騎樓的高度（與 tools/city/arcade.py 一致） */
+    public static final float ARCADE_H = 3.05f;
+
     public static final class Solid {
         public int id, nameId;
         public float[] x, z;           // 外側法線 = (dz, -dx)
@@ -89,7 +92,7 @@ public final class CityMap {
                 s.minX = Math.min(s.minX, s.x[j]); s.maxX = Math.max(s.maxX, s.x[j]);
                 s.minZ = Math.min(s.minZ, s.z[j]); s.maxZ = Math.max(s.maxZ, s.z[j]);
             }
-            s.zipPoints = zipPoints(s);
+            s.zipPoints = s.base == 0f && s.h == ARCADE_H ? new float[0][] : zipPoints(s);      // 騎樓的一樓上面還有樓層，不能飛過去站
             m.solids[i] = s;
         }
         float maxX = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
