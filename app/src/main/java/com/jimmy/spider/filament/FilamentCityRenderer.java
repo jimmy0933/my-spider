@@ -57,6 +57,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.ShortBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -77,10 +78,11 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     }
 
     private static final String[] ENV_PREFIX = {"day", "sunset", "night"};
-    private static final float[] IBL_INTENSITY = {47000f, 46000f, 27000f};
-    private static final float[] SUN_INTENSITY = {92000f, 98000f, 16000f};
+    private static final float[] IBL_INTENSITY = {56000f, 50000f, 23000f};
+    private static final float[] SUN_INTENSITY = {104000f, 102000f, 16000f};
+    private static final float[] SHUTTER = {125f, 150f, 165f};
     private static final float[][] SUN_COLOR = {
-        {1.0f, 0.96f, 0.89f},
+        {1.0f, 0.95f, 0.86f},
         {1.0f, 0.62f, 0.34f},
         {0.58f, 0.72f, 1.0f}
     };
@@ -147,15 +149,16 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     private int heroFillLight = 0;
 
     // Custom .filamat materials
-    private Material matFacade, matSolid, matGround, matSign, matPbr, matFx;
-    private MaterialInstance miSolid, miGround, miSign, miWeb, miAnchorGlow, miRing, miDarkMetal;
-    /** 順序與 tools/city/build_city.py 的材質代號 0..7 相同 */
-    private static final String[] FACADES = {"apt", "balc", "tower", "office", "glass", "hotel", "shop", "blank",
-        "p_mustard", "p_grey", "p_teal", "p_stone", "p_pink", "p_conc"};          // p_ 開頭是台北街景實拍，在城市資料裡的編號從 11 起
+    private Material matFacade, matSolid, matGround, matSign, matLeaf, matPbr, matFx;
+    private MaterialInstance miSolid, miGround, miSign, miLeaf, miWeb, miAnchorGlow, miRing, miDarkMetal;
+    /** 順序與 tools/city/build_city.py 的材質代號對應：6、7 是店面與素牆，11 起是實拍外牆 */
+    private static final String[] FACADES = {"shop", "blank",
+        "p_mustard", "p_grey", "p_teal", "p_stone", "p_pink", "p_conc", "p_glass5", "p_cream", "p_hotel", "p_strip", "p_brick", "p_side"};   // p_ 開頭是台北街景實拍
     /** 每張外牆貼圖裡有幾格窗 x 幾層樓（夜間亮燈以此為單位），第三個數字 1 = 實拍 */
-    private static final float[][] CELLS = {{4, 7, 1}, {5, 5, 1}, {8, 3, 1}, {10, 6, 1}, {4, 4, 1}, {4, 4, 1}};
-    private static final int PHOTO0 = 8;
-    private static final int MAT_SHOP = 6, MAT_SOLID = 8, MAT_GROUND = 9, MAT_SIGN = 10;
+    private static final float[][] CELLS = {{4, 7, 1}, {5, 5, 1}, {8, 3, 1}, {10, 6, 1}, {4, 4, 1}, {4, 4, 1},
+        {12, 4, 1}, {3, 4, 1}, {4, 5, 1}, {4, 12, 1}, {4, 4, 1}, {4, 4, 1}};
+    private static final int PHOTO0 = 2, MAT_LEAF = 23;
+    private static final int MAT_SHOP = 0, MAT_SOLID = 8, MAT_GROUND = 9, MAT_SIGN = 10;
     private final MaterialInstance[] miFacade = new MaterialInstance[FACADES.length];
 
     private Texture texWhite, texFlatNrm;
@@ -482,25 +485,16 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         fog.maximumOpacity = 0.88f;
         view.setFogOptions(fog);
 
-        // Subtle cinematic vignette
-        View.VignetteOptions vig = new View.VignetteOptions();
-        vig.enabled = true;
-        vig.midPoint = 0.58f;
-        vig.feather = 0.55f;
-        vig.color = new float[]{0f, 0f, 0f, 0.18f};
-        view.setVignetteOptions(vig);
-
         // ACES Filmic Tone Mapping
         colorGrading = new ColorGrading.Builder()
             .toneMapper(new ToneMapper.ACES())
-            .contrast(1.06f)
-            .vibrance(1.08f)
-            .saturation(1.04f)
+            .whiteBalance(0.06f, 0.0f)
+            .contrast(1.10f)
+            .vibrance(1.02f)
+            .saturation(1.0f)
             .build(engine);
         view.setColorGrading(colorGrading);
 
-        // Exposure calibrated for Filament physical sun (92000 lux) + IBL (30000)
-        camera.setExposure(16f, 1f / 125f, 100f);
     }
 
     private void loadMaterialsAndTextures() {
@@ -508,6 +502,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         matSolid = loadMaterial("materials/tw_solid.filamat");
         matGround = loadMaterial("materials/tw_ground.filamat");
         matSign = loadMaterial("materials/tw_sign.filamat");
+        matLeaf = loadMaterial("materials/tw_leaf.filamat");
         matPbr = loadMaterial("materials/pbr_standard.filamat");
         matFx = loadMaterial("materials/emissive_fx.filamat");
 
@@ -529,7 +524,9 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         miSign = track(matSign.createInstance());
         miSign.setParameter("glyphMap", loadGlyphs(), makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE));
         miGround = track(matGround.createInstance());
-        miGround.setParameter("detail", loadTexture("textures/asphalt_detail_alb.jpg", true), repS);
+        miGround.setParameter("detail", loadTexture("textures/ground.webp", false), repS);
+        miLeaf = track(matLeaf.createInstance());
+        miLeaf.setParameter("albedoMap", loadTexture("textures/leaf.webp", true), makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE));
         aerial = new AerialMap(appContext, assets, engine, miGround);
         aerial.setEnabled(aerialOn);
 
@@ -745,9 +742,59 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             list.add(inst);
         });
         treeInsts = list.toArray(new FilamentInstance[0]);
+        buildFarTrees();
     }
 
     private final ArrayList<float[]> nearTrees = new ArrayList<>();
+
+    /** 立體樹數量有限，更遠的行道樹改用兩片交叉的樹形貼圖，整條路才不會只有眼前有樹 */
+    private static final int FAR_TREES = 1400;
+    private static final float FAR_TREE_RANGE = 460f;
+    private VertexBuffer farTreeVb;
+    private int farTreeEnt;
+    private final ByteBuffer[] farTreeBuf = new ByteBuffer[3];
+    private int farTreeTurn;
+
+    private void buildFarTrees() {
+        farTreeVb = new VertexBuffer.Builder().vertexCount(FAR_TREES * 8).bufferCount(1)
+            .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 32)
+            .attribute(VertexBuffer.VertexAttribute.TANGENTS, 0, VertexBuffer.AttributeType.SHORT4, 12, 32).normalized(VertexBuffer.VertexAttribute.TANGENTS)
+            .attribute(VertexBuffer.VertexAttribute.UV0, 0, VertexBuffer.AttributeType.FLOAT2, 20, 32)
+            .attribute(VertexBuffer.VertexAttribute.COLOR, 0, VertexBuffer.AttributeType.UBYTE4, 28, 32).normalized(VertexBuffer.VertexAttribute.COLOR)
+            .build(engine);
+        ShortBuffer idx = ByteBuffer.allocateDirect(FAR_TREES * 24).order(ByteOrder.nativeOrder()).asShortBuffer();
+        for (int q = 0; q < FAR_TREES * 2; q++) for (int k : new int[]{0, 1, 2, 0, 2, 3}) idx.put((short) (q * 4 + k));
+        idx.flip();
+        IndexBuffer ib = new IndexBuffer.Builder().indexCount(FAR_TREES * 12).bufferType(IndexBuffer.Builder.IndexType.USHORT).build(engine);
+        ib.setBuffer(engine, idx);
+        for (int i = 0; i < farTreeBuf.length; i++) farTreeBuf[i] = ByteBuffer.allocateDirect(FAR_TREES * 256).order(ByteOrder.nativeOrder());
+        farTreeVb.setBufferAt(engine, 0, farTreeBuf[0]);
+        BuiltMesh m = new BuiltMesh(farTreeVb, ib, FAR_TREES * 12, new Box(0f, 0f, 0f, 9000f, 300f, 9000f));
+        cityMeshes.add(m);
+        farTreeEnt = createMeshEntity(m, miLeaf, false, false);
+        scene.addEntity(farTreeEnt);
+    }
+
+    private void updateFarTrees(int from) {
+        if (farTreeVb == null) return;
+        ByteBuffer b = farTreeBuf[farTreeTurn++ % farTreeBuf.length];
+        b.clear();
+        for (int k = 0; k < FAR_TREES; k++) {
+            float[] t = from + k < nearTrees.size() ? nearTrees.get(from + k) : null;
+            float y = t == null ? 0f : world.map.ground(t[1], t[2]), a = t == null ? 0f : t[1] * 0.37f + t[2] * 0.13f;
+            int shade = 200 + (t == null ? 0 : (int) (Math.abs(t[1] * 7f + t[2] * 3f) % 55f));
+            for (int q = 0; q < 2; q++) for (int c = 0; c < 4; c++) {
+                boolean right = c == 1 || c == 2, top = c > 1;
+                float s = t == null ? 0f : t[3], w = (right ? 3.37f : -3.37f) * s, an = a + q * 1.5708f;
+                b.putFloat(t == null ? 0f : t[1] + (float) Math.cos(an) * w).putFloat(t == null ? -300f : y + (top ? 8.41f * s : 0f)).putFloat(t == null ? 0f : t[2] + (float) Math.sin(an) * w);
+                b.putShort((short) -23170).putShort((short) 0).putShort((short) 0).putShort((short) 23170);      // 法線朝上
+                b.putFloat(right ? 0.497f : 0.003f).putFloat(top ? 0.003f : 0.997f);
+                b.put((byte) shade).put((byte) shade).put((byte) shade).put((byte) 255);
+            }
+        }
+        b.flip();
+        farTreeVb.setBufferAt(engine, 0, b);
+    }
 
     private void updateNearby() {
         streamTiles();
@@ -771,9 +818,10 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         nearTrees.clear();
         for (float[] t : world.map.trees) {
             float ex = t[0] - camX, ez = t[1] - camZ, d = ex * ex + ez * ez;
-            if (d < 240f * 240f) nearTrees.add(new float[]{d, t[0], t[1], t[2]});
+            if (d < FAR_TREE_RANGE * FAR_TREE_RANGE) nearTrees.add(new float[]{d, t[0], t[1], t[2]});
         }
         Collections.sort(nearTrees, (a, b) -> Float.compare(a[0], b[0]));
+        updateFarTrees(treeInsts.length);
         for (; n < treeInsts.length && n < nearTrees.size(); n++) {
             float[] t = nearTrees.get(n);
             setTransformTRS(treeInsts[n].getRoot(), t[1], world.map.ground(t[1], t[2]), t[2], (Math.abs(t[1] * 37f + t[2] * 13f)) % 360f, t[3], t[3], t[3]);
@@ -818,7 +866,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     }
 
     private MaterialInstance material(int mat) {
-        return mat == MAT_SOLID ? miSolid : mat == MAT_GROUND ? miGround : mat == MAT_SIGN ? miSign : miFacade[mat < PHOTO0 ? mat : mat - 3];
+        return mat == MAT_SOLID ? miSolid : mat == MAT_GROUND ? miGround : mat == MAT_SIGN ? miSign : mat == MAT_LEAF ? miLeaf : miFacade[mat < MAT_SOLID ? mat - 6 : mat - 9];
     }
 
     private BuiltMesh upload(CityTiles.Mesh m) {
@@ -1023,6 +1071,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             }
         }
 
+        camera.setExposure(16f, 1f / SHUTTER[lv], 100f);      // 白天曝光多一點，像手機拍的街景
         // Update physical Sun/Moon light
         int sunInst = engine.getLightManager().getInstance(sunEntity);
         engine.getLightManager().setColor(sunInst, SUN_COLOR[lv][0], SUN_COLOR[lv][1], SUN_COLOR[lv][2]);

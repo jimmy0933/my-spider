@@ -319,11 +319,11 @@ def lin(h, a=0.0):
 def mul(c, k): return (c[0] * k, c[1] * k, c[2] * k, c[3])
 
 # 材質代號（與 CityAssets.java 一致）
-F_APT, F_BALC, F_TOWER, F_OFFICE, F_GLASS, F_HOTEL, F_SHOP, F_BLANK, VCOL, GROUND, SIGN, P_MUST, P_GREY, P_TEAL, P_STONE, P_PINK, P_CONC = range(17)
+F_APT, F_BALC, F_TOWER, F_OFFICE, F_GLASS, F_HOTEL, F_SHOP, F_BLANK, VCOL, GROUND, SIGN, P_MUST, P_GREY, P_TEAL, P_STONE, P_PINK, P_CONC, P_GLASS, P_CREAM, P_HOTEL, P_STRIP, P_BRICK, P_SIDE, LEAF = range(24)
 # 貼圖一張涵蓋幾個開間、幾層樓；每開間寬、每層高（公尺）
-FAC = {F_APT: (4, 4, 3.2, 3.35), F_BALC: (4, 4, 3.2, 3.35), F_TOWER: (4, 4, 3.2, 3.35), F_OFFICE: (4, 4, 3.2, 3.7), F_GLASS: (4, 4, 3.2, 3.9), F_HOTEL: (4, 4, 3.2, 3.5),
+FAC = {P_GLASS: (12, 4, 1.35, 3.7), P_CREAM: (3, 4, 3.3, 3.5), P_HOTEL: (4, 5, 3.6, 3.5), P_STRIP: (4, 12, 2.3, 3.5), P_BRICK: (4, 4, 3.2, 3.35), P_SIDE: (4, 4, 3.2, 3.35),
        P_MUST: (4, 7, 6.0, 3.5), P_GREY: (5, 5, 4.4, 3.4), P_TEAL: (8, 3, 2.05, 3.7), P_STONE: (10, 6, 3.6, 3.5), P_PINK: (4, 4, 3.2, 3.35), P_CONC: (4, 4, 3.2, 3.35)}
-OLD = (F_APT, F_BALC, P_PINK, P_CONC)
+OLD = (P_PINK, P_CONC, P_BRICK)
 MATTE, GLOSS, GLOW = 0.0, 0.5, 1.0     # 頂點 alpha 的意義
 TILES = [lin(c, 0) for c in ('#f3ead8', '#e6dccb', '#efe6dd', '#d9cfc2', '#e9d8c8', '#dfe3e0', '#cfc6b8', '#ead9d0', '#c9b8a6', '#dcd3c0')]
 DARKT = [lin(c, 0) for c in ('#d9cdbb', '#b08d78', '#cdbba6', '#a79a8e', '#e3dccf', '#c2bcb2', '#e8dfd0', '#c9a78f', '#b9b4ae', '#d6d3cc')]
@@ -377,9 +377,9 @@ pitch = U(lambda t: t.get('leisure') in ('pitch', 'track')).intersection(lodA).d
 plaza = U(lambda t: t.get('highway') in ('pedestrian', 'footway') and t.get('area') == 'yes').intersection(lodA)
 parks = parks.difference(unary_union([walkU, laneU, pitch, plaza])); wood = wood.difference(unary_union([walkU, pitch])); walkU = unary_union([walkU, plaza.difference(roadU)]).difference(unary_union([laneU, water, rwy, pitch, wood]))
 base = unary_union([tb for _, _, tb, _ in TILES_]).difference(unary_union([roadU, walkU, laneU, parks, pitch, water, rwy, wood]).buffer(.01))
-chunked(GROUND, base, 0, lin('#9c9890', .1)); chunked(GROUND, laneU, 0, lin('#757472', .2)); chunked(GROUND, parks, 0, lin('#5d7a42', 0)); chunked(GROUND, pitch, 0, lin('#a5533c', .1))
+chunked(GROUND, base, 0, lin('#a09b90', .1)); chunked(GROUND, laneU, 0, lin('#85817a', .2)); chunked(GROUND, parks, 0, lin('#5d7a42', 0)); chunked(GROUND, pitch, 0, lin('#a5533c', .1))
 chunked(GROUND, wood, 0, lin('#3f5c34', 0), .22); chunked(GROUND, rwy, 0, lin('#55575a', .2))
-chunked(GROUND, walkU, 0, lin('#b4aba0', .15)); chunked(GROUND, roadU, 0, lin('#67686a', .3))
+chunked(GROUND, walkU, 0, lin('#b3a99c', .15)); chunked(GROUND, roadU, 0, lin('#7f7c77', .3))
 WY = -2.2; wbank = prep(waterF.boundary.buffer(1.2))
 chunked(GROUND, waterF, WY, lin('#3c5a58', 1))
 for g in getattr(water, 'geoms', [water]):      # 河岸與橋側
@@ -502,11 +502,11 @@ redg = [r for r in ground if r['c'] not in ('service', 'pedestrian', 'busway')];
 walls, extras, lamps, trees, BAD = [], [], [], [], [0]
 def style(b):
     u = hsh('s', b['id']); h = b['h'] - b['base']; k = b['kind']
-    if k == 'hotel' or '酒店' in b['name'] or '飯店' in b['name']: return F_HOTEL
+    if k == 'hotel' or '酒店' in b['name'] or '飯店' in b['name']: return P_HOTEL if hsh('ht', b['id']) < .5 else P_CREAM if hsh('ht', b['id']) < .8 else P_STONE
     office = k in ('office', 'commercial', 'retail', 'transportation', 'hospital', 'school', 'industrial')
-    if office or (b['d'] < 25 and h > 21 and u < .38): v = hsh('st', b['id']); return P_GREY if v < .24 else P_TEAL if v < .46 else P_MUST if v < .62 else F_OFFICE if v < .76 else P_STONE if v < .86 else F_GLASS
-    if h < 24: return P_PINK if u < .34 else P_CONC if u < .62 else F_BALC if u < .82 else F_APT
-    return P_STONE if u < .52 else F_TOWER if u < .80 else P_GREY if u < .92 else F_BALC
+    if office or (b['d'] < 25 and h > 21 and u < .38): v = hsh('st', b['id']); return P_GREY if v < .15 else P_TEAL if v < .28 else P_MUST if v < .38 else P_STONE if v < .50 else P_GLASS if v < .66 else P_CREAM if v < .82 else P_STRIP if v < .91 else P_HOTEL
+    if h < 24: return P_PINK if u < .34 else P_CONC if u < .62 else P_BRICK if u < .80 else P_GREY if u < .90 else P_HOTEL
+    return P_CREAM if u < .26 else P_STONE if u < .48 else P_HOTEL if u < .68 else P_STRIP if u < .78 else P_BRICK if u < .90 else P_GREY
 SHED = [lin(c, .2) for c in ('#4f8f6a', '#3f7fa3', '#9a4b3c', '#a9adaa', '#6fa08a', '#c7ccc8')]
 LCOL = [lin('#9fa09b'), lin('#a3937f'), lin('#8fa08c'), lin('#b0aca4')]
 def tile_of(x, z): return int(math.floor(x / TILE)), int(math.floor(z / TILE))
@@ -547,12 +547,11 @@ def fitout(a, c, o, L, y0, fh, fl, i):
     if hsh('pipe', i) < .7 and L > 5: x, z = P(.35, .07); v.box(x, y0 + fl * fh / 2, z, .1, fl * fh, .1, lin('#b9bbb4'), yaw, False)
 def build_b(b):
     st = b['st'] = style(b); p, q, h, base = b['p'], b['q'], b['h'], b['base']; i = b['id']; e0 = b['e']
-    pal = DARKT if st == F_TOWER else TILES; tc = pal[int(hsh('c', i) * len(pal))]
-    if st in FAC and st >= P_MUST: tc = mul(tc, 1.0); k_ = .62 if st in (P_PINK, P_CONC) else .25; tc = tuple(1 - (1 - v) * k_ for v in tc[:3]) + (0,)
-    if st == F_GLASS: tc = [lin('#ffffff'), lin('#dfeef2'), lin('#e9e3d6'), lin('#cfdde6')][int(hsh('c', i) * 4)]
+    pal = TILES; tc = pal[int(hsh('c', i) * len(pal))]
+    if st in FAC and st >= P_MUST: tc = mul(tc, 1.0); k_ = .62 if st in OLD else .25; tc = tuple(1 - (1 - v) * k_ for v in tc[:3]) + (0,)
     if b['kind'] == 'temple': tc = lin('#c9503a')
     seed = hsh('seed', i); tc = (tc[0], tc[1], tc[2], seed)
-    lodm = {F_APT: P_PINK, F_BALC: P_PINK, F_HOTEL: F_TOWER, F_OFFICE: F_TOWER}.get(st, st); sinks = [ML(lodm, *b['c'])] + ([M(lodm, *b['c'])] if not b['det'] and tile_of(*b['c']) in DET else [])
+    lodm = st; sinks = [ML(lodm, *b['c'])] + ([M(lodm, *b['c'])] if not b['det'] and tile_of(*b['c']) in DET else [])
     if h - base > 3: lod_b(b, lodm, tc, sinks, e0)
     if not b['det']: return
     shop0 = base == 0 and b['kind'] not in ('temple', 'school', 'church') and h > 7.5
@@ -570,8 +569,9 @@ def build_b(b):
         ri = roadEdge.nearest(probe); rd = redg[ri]; dist = probe.distance(roadEdge.geometries[ri]) - rd['w'] / 2
         face = dist < 11 and not hid
         gf = 4.0 if (face and shop0 and L > 2.6) else 0.0
-        mt = st if not hid else F_BLANK
-        if L < 2.4 and st in (*OLD, F_TOWER, F_HOTEL): mt = F_BLANK
+        mt = st if not hid or (st not in OLD and hsh('hs', i) < .55) else P_SIDE if L > 4 else F_BLANK
+        if mt in OLD and not face and dist > 14 and L > 5 and hsh('bk', i, round(L)) < .5: mt = P_SIDE
+        if L < 2.4 and st in OLD: mt = F_BLANK
         if b['kind'] == 'temple': mt = F_BLANK
         def wall(mat, ya, yb, u0, u1, va, vb, col):
             M(mat, *m).quad([(c[0], ya + e0 - (4 if ya == 0 and e0 else 0), c[1]), (a[0], ya + e0 - (4 if ya == 0 and e0 else 0), a[1]), (a[0], yb + e0, a[1]), (c[0], yb + e0, c[1])], [(u0, va), (u1, va), (u1, vb), (u0, vb)], N, col)
@@ -638,8 +638,10 @@ for r in [r for r in big if areaP.intersects(LineString(r['p']))]:
     for o in ((r['w'] / 2 + 1.0), -(r['w'] / 2 + 1.0)):
         for x, z, a in along(r, 34, o):
             if spot(x, z, 9): lamps.append((x, z, a + (math.pi if o > 0 else 0)))
-        for x, z, a in along(r, 11, o):
-            if spot(x, z, 6): trees.append((x, z, .75 + hsh('t', round(x), round(z)) * .5))
+    for e in (1.0, 1.9):
+        for o in (r['w'] / 2 + e, -r['w'] / 2 - e):
+            for x, z, a in along(r, 3, o):
+                if spot(x, z, 7): trees.append((x, z, (.8 if free(x, z, 2.6) else .62) + hsh('t', round(x), round(z)) * .35))      # 靠牆的樹種小一點，樹冠才不會插進房子
 for geo, den in ((parks.intersection(area), 170), (wood.intersection(area), 170)):
     for g in getattr(geo, 'geoms', [geo]):
         if g.area < 40: continue

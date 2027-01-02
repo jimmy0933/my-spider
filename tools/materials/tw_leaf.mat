@@ -1,0 +1,5 @@
+// 遠處行道樹（去背圖）與綠籬
+material { name : tw_leaf, shadingModel : lit, blending : masked, maskThreshold : 0.38, culling : none, doubleSided : false, flipUV : false, requires : [ uv0, color, tangents ],
+  parameters : [ { type : sampler2d, name : albedoMap } ] }
+fragment { void material(inout MaterialInputs m) { prepareMaterial(m); vec4 t = texture(materialParams_albedoMap, getUV0()); vec4 c = getColor();
+  m.baseColor = vec4(t.rgb * c.rgb, t.a); m.roughness = 0.9; m.metallic = 0.0; m.reflectance = 0.3; } }

@@ -1,4 +1,5 @@
 # 街道家具與標線（由 build_city.py 執行）：紅綠燈、公車站、變電箱、標線型人行道、停止線、機車停等區、箭頭、人孔蓋
+TSET = {(t[0], t[1]) for t in trees}
 SG = lin('#8d9693', .3); DK_ = lin('#22262a', .2); GRN = lin('#3f8f63', .2); RED_ = lin('#c9413a', .25); nstreet = {}
 def cnt(k): nstreet[k] = nstreet.get(k, 0) + 1
 def unit(a, b): L = math.dist(a, b) or 1; return (b[0] - a[0]) / L, (b[1] - a[1]) / L
@@ -40,7 +41,7 @@ for r in near_:
         if not inside(x, z, -5): continue
         o = (hsh('mh', round(x), round(z)) - .5) * r['w'] * .7; d = (math.cos(a), -math.sin(a)); c = (x - d[1] * o, z + d[0] * o); y = .034 + terr(*c); g = lin('#4a4b4c', .25)
         if hsh('mk', round(x), round(z)) < .5: M(GROUND, *c, True).poly([(c[0] + .38 * math.cos(-q * math.pi / 5), y, c[1] + .38 * math.sin(-q * math.pi / 5)) for q in range(10)], [(0, 0)] * 10, (0, 1, 0), g, [j for q in range(1, 9) for j in (0, q, q + 1)], (1, 0, 0))
-        else: rect(c, d, 2.5 + 5 * hsh('pl', round(x), round(z)), 1.0 + hsh('pw', round(x), round(z)), lin('#3b3c3f', .3), .028)
+        else: rect(c, d, 3 + 15 * hsh('pl', round(x), round(z)) ** 2, .7 + 1.3 * hsh('pw', round(x), round(z)), lin('#5f5d5a' if hsh('pc', round(x)) < .6 else '#918e88', .3), .028)
 # 紅綠燈：台灣橫式三燈，架在大路路口右前方
 legs = {}
 for r in ground:
@@ -97,4 +98,32 @@ for r in near_:
                 cnt('郵筒')
             elif not bigr and u < .3: v.cyl(x, 0, z, .11, 7.6, lin('#a7a49b'), 7, .085, False); v.box(x, 6.9, z, 1.5, .1, .1, lin('#8d8a82'), a); v.cyl(x + .3, 5.7, z, .2, .7, lin('#9aa09d', .2), 7); cnt('電線桿')
             elif not bigr and u < .42: v.cyl(x, 0, z, .05, 2.4, lin('#e07a22', .3), 6, None, False); v.box(x, 2.6, z, .7, .7, .06, lin('#e07a22', .3), a); v.box(x, 2.6, z, .56, .56, .1, lin('#c9d6de', .9), a); cnt('反射鏡')
+# 大馬路邊：路緣石、紅線、行道樹下的綠籬
+LG = [lin(c, 0) for c in ('#ffffff', '#e6f0d8', '#d4e2c4', '#f4ecd0')]
+def hedge(a, b, o, h, w, col):
+    L = math.dist(a, b); d = unit(a, b); n_ = (-d[1], d[0]); k = max(1, round(L / 1.5)); v = M(LEAF, *a, True); m0 = (a[0] + n_[0] * o, a[1] + n_[1] * o)
+    def P(s, e, y): return m0[0] + d[0] * s + n_[0] * e, y, m0[1] + d[1] * s + n_[1] * e
+    for j in range(k):
+        s0, s1 = L * j / k, L * (j + 1) / k; u0 = .5 + .25 * (j % 2); U_ = [(u0, .5), (u0 + .25, .5), (u0 + .25, .25), (u0, .25)]; g = .05 * hsh('hg', round(a[0]), j)
+        for e, sg in ((w / 2, 1), (-w / 2, -1)):
+            Q = [P(s0, e, 0), P(s1, e, 0), P(s1, e * .85, h - g), P(s0, e * .85, h - g)]; v.quad(Q if sg < 0 else [Q[1], Q[0], Q[3], Q[2]], U_, (n_[0] * sg, .45, n_[1] * sg), col)
+        v.quad([P(s0, w * .425, h - g), P(s1, w * .425, h - g), P(s1, -w * .425, h - g), P(s0, -w * .425, h - g)], U_, (0, 1, 0), mul(col, 1.1)[:3] + (0,))
+    for s, sg in ((0, -1), (L, 1)):
+        Q = [P(s, -w / 2, 0), P(s, w / 2, 0), P(s, w * .425, h), P(s, -w * .425, h)]; v.quad(Q if sg < 0 else Q[::-1], U_ if sg < 0 else U_[::-1], (d[0] * sg, .2, d[1] * sg), col)
+CURB, REDL = lin('#aaa79e', .1), lin('#c23a30', .25)
+for r in near_:
+    if r['c'] not in ('primary', 'secondary', 'tertiary'): continue
+    D = densify(r['p'], r['y'], 7.0)
+    for k, (a, b) in enumerate(zip(D, D[1:])):
+        a, b = a[:2], b[:2]; m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); L = math.dist(a, b)
+        if L < 2 or not inside(*m, -5) or jd(*m) < r['w'] * .5 + 7 or terr(*m) > 0: continue
+        d = unit(a, b); yaw = math.atan2(-d[1], d[0])
+        for s in (-1, 1):
+            p = offs(a, b, s * (r['w'] / 2 + .12)); c = ((p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2); e = offs(a, b, s * (r['w'] / 2 + .9)); ce = ((e[0][0] + e[1][0]) / 2, (e[0][1] + e[1][1]) / 2)
+            if roadP.contains(Point(ce)) or deckP.contains(Point(ce)) or waterP.contains(Point(ce)): continue
+            M(VCOL, *c, True).box(c[0], .07, c[1], L + .02, .14, .22, CURB, yaw)
+            if hsh('rl', r['id'], s, k // 8) < .6: strip(*offs(a, b, s * (r['w'] / 2 - .12)), .1, .036, REDL)
+            if hsh('hd', r['id'], s, k // 5) < .62 and L > 5 and free(*ce, .7) and not any(abs(ce[0] - x) < 3.2 and abs(ce[1] - z) < 3.2 and (x, z) not in TSET for i in (-1, 0, 1) for j in (-1, 0, 1) for x, z in taken.get((int(ce[0] // 10) + i, int(ce[1] // 10) + j), ())):
+                q = .6 / L; A_, B_ = (a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q), (b[0] - (b[0] - a[0]) * q, b[1] - (b[1] - a[1]) * q); hedge(A_, B_, s * (r['w'] / 2 + .9), .62 + .25 * hsh('hh', r['id'], s), .85, LG[int(hsh('hc', r['id'], s, k // 5) * 4)]); cnt('綠籬')
+                taken.setdefault((int(ce[0] // 10), int(ce[1] // 10)), []).append(ce)
 log('街道', nstreet)

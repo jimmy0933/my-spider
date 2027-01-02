@@ -6,8 +6,16 @@ material { name : tw_ground, shadingModel : lit, flipUV : false, requires : [ uv
 fragment {
   // 頂點 alpha 代表地面種類：0 公園山坡、.05 屋頂、.1 空地球場、.15 人行道、.2 巷弄、.25 標線、.3 馬路、1 水面
   void material(inout MaterialInputs m) { prepareMaterial(m); vec4 c = getColor(); highp vec2 uv = getUV0(); highp vec3 p = getUserWorldPosition();
-    float d = texture(materialParams_detail, uv).g, e = texture(materialParams_detail, uv * 0.137).g;
+    // 材質：r 柏油、g 人行道磚、b 龜裂；近看有顆粒，遠看有深淺不一的補丁與車痕
+    vec3 t1 = texture(materialParams_detail, p.xz * 0.5).rgb, t2 = texture(materialParams_detail, p.xz * 0.071).rgb, t3 = texture(materialParams_detail, p.zx * 0.0131 + 0.37).rgb;
+    float d = t1.r * 0.22, e = mix(t2.b, t3.b, 0.5) * 0.22;
+    float paint = step(0.22, c.a) * step(c.a, 0.27), walk = step(0.12, c.a) * step(c.a, 0.17), tar = step(0.17, c.a) * step(c.a, 0.5) * (1.0 - paint);
+    float macro = 0.80 + 0.26 * t3.b + 0.14 * t2.b;
+    float crack = 1.0 - 0.28 * smoothstep(0.46, 0.20, t2.b) * smoothstep(0.35, 0.65, t3.r + t3.b * 0.5);
     vec3 base = c.rgb * (0.82 + 0.9 * d + 0.9 * (e - 0.11));
+    base = mix(base, c.rgb * (0.35 + 1.3 * t1.r) * macro * crack, tar);
+    base = mix(base, c.rgb * (0.10 + 1.8 * t1.g) * (0.80 + 0.40 * t3.b), walk);
+    base = mix(base, mix(c.rgb, vec3(0.16), smoothstep(0.56, 0.72, t1.r * 0.5 + t2.b * 0.62) * 0.75) * (0.6 + 0.8 * t1.r), paint);
     highp vec2 q = materialParams.aerialMap.xy + p.xz * materialParams.aerialMap.zw;
     vec3 a0 = texture(materialParams_aerial0, q).rgb, a1 = texture(materialParams_aerial1, q * 0.25).rgb, a2 = texture(materialParams_aerial2, q * 0.0625).rgb;
     float v0 = texture(materialParams_aerialValid, q).r, v1 = texture(materialParams_aerialValid, q * 0.25).g, v2 = texture(materialParams_aerialValid, q * 0.0625).b;

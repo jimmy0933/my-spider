@@ -23,6 +23,7 @@ pip install shapely mapbox_earcut numpy scipy pillow opencv-python-headless pyar
 python3 tools/city/build_city.py <資料夾> app/src/main/assets/city
 python3 tools/city/make_textures.py app/src/main/assets/textures
 python3 tools/city/photo_tex.py app/src/main/assets/textures     # 實拍外牆與店面，要接在上一行後面
+python3 tools/city/make_tree.py app/src/main/assets/models/tree.glb      # 行道樹與綠籬葉片
 matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.filamat tools/materials/<名稱>.mat
 ```
 
@@ -52,9 +53,16 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 - 樓層數：臺北市建築管理工程處「臺北市建築執照套繪圖」（https://data.gov.tw/dataset/151936 ，政府資料開放授權條款第1版）
 - 街景照片（Wikimedia Commons，已裁切、校正透視與調整明暗，裁切後的圖在 `tools/city/src/photo/`）：
   - Supanut Arunoprayote，[Buildings in Zhongshan District 07.23 (2)](https://commons.wikimedia.org/wiki/File:Buildings_in_Zhongshan_District_07.23_(2).jpg)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)（`mustard`、`grey` 兩面外牆）
+  - Supanut Arunoprayote，[Buildings in Zhongshan District 07.23](https://commons.wikimedia.org/wiki/File:Buildings_in_Zhongshan_District_07.23.jpg)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)（`hotel0` 褐磚外牆）
   - DONGIE 829 EFUOA，`TW 台灣 Taiwan 台北 Taipei 中山區 Zhongshan 建國北路 Jianguo North Road March 2024 R12S 03.jpg`，CC0
   - DONGIE 829 EFUOA，`TW 台灣 Taiwan 台北 Taipei 中山區 Zhongshan 建國北路 Jianguo North Road March 2024 R12S 25 Helix 合聯汽車服務中心.jpg`，CC0
   - DONGIE 829 EFUOA，`TW 台灣 Taiwan 台北 Taipei 中山區 Zhongshan 松江路 Songjiang Road March 2024 R12S 39.jpg`，CC0
+  - DONGIE 829 EFUOA，`TW 台灣 Taiwan 台北 Taipei 中山區 Zhongshan 南京東路 Nanjing East Road morning March 2024 R12S 115.jpg`，CC0
+  - DONGIE 829 EFUOA，`TW 台灣 Taiwan 台北 Taipei 中山區 Zhongshan 建國北路 Jianguo North Road March 2024 R12S 22.jpg`，CC0
+  - DONGIE 829 EFUOA，`TW 台灣 Taiwan 台北 Taipei 中山區 Zhongshan 松江路 Songjiang Road March 2024 R12S 14.jpg`，CC0
+  - DONGIE 829 EFUOA，`TW 台灣 Taiwan 台北 Taipei 中山區 Zhongshan 松江路 Songjiang Road March 2024 R12S 19.jpg`，CC0
+  - DONGIE 829 EFUOA，`TW 台灣 Taiwan 台北 Taipei 中山區 Zhongshan 松江路 Songjiang Road March 2024 R12S 25.jpg`，CC0
+  - Ounfs Robmmy 238，`TW 台灣 Taiwan 台北 Taipei 遼寧街 Liaoning Street shop beverage March 2024 R12S 10.jpg`，CC0
   - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 大安區 Da'An 永康街 Yongkang Street March 2024 R12S 629.jpg`，CC0
   - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 大安區 Da'An 永康街 Yongkang Street clothing shop March 2024 R12S 600.jpg`，CC0
   - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 大安區 Da'An 永康街 Yongkang Street clothing shop March 2024 R12S 610.jpg`，CC0
@@ -65,13 +73,13 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
   - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 永康街 YongKang Street shop 富麗華不動產 real estate agent March 2024 R12S 01.jpg`，CC0
   - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 永康街 YongKang Street shop 蝦皮店 March 2024 R12S.jpg`，CC0
 - 行人：Microsoft Rocketbox Avatar Library（MIT，© 2020 Microsoft，授權全文在 `tools/people/LICENSE-rocketbox.txt`），由 `tools/people/convert.js` 減面與合併貼圖
-- 水泥紋理：ambientCG Concrete034（CC0）
+- 水泥、柏油、樹皮、葉片：ambientCG Concrete034、Asphalt031、Asphalt026C、Bark007、LeafSet005、LeafSet023（CC0）
 - Google Filament 1.70.0：Apache-2.0
-- HDRI 天空、柏油貼圖、樹皮葉片貼圖：Poly Haven (CC0)
+- HDRI 天空：Poly Haven (CC0)
 - 車輛基底模型：`kayquer/scitizia-frota-64` (CC0-1.0)，`tools/vehicles/civil.py` 改成一般市區車輛，公車為自製
 - 人形基底網格：three.js `Xbot.glb` (MIT)、Khronos `CesiumMan.glb` (CC BY 4.0)
 
 ## 發佈新版
 
 1. 先確認 repo 已設定 4 個簽章 secrets（缺少時 workflow 會停下並提醒）。
-2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.3.0`）；只會保留最新的 release。
+2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.4.0`）；只會保留最新的 release。
