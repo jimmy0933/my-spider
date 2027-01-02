@@ -19,6 +19,10 @@ fragment {
     float joint = max(smoothstep(0.470 - tw.x, 0.485, tf.x), smoothstep(0.470 - tw.y, 0.485, tf.y)) * fadeT; highp vec2 ti = floor(tq); float tone = fract(sin(dot(mod(ti, 97.0), vec2(12.9898, 78.233))) * 43.7585) - 0.5;
     base = mix(base, c.rgb * (0.62 + 0.76 * t1.r) * (0.78 + 0.44 * t3.b) * (0.90 + 0.2 * t2.b) * (1.0 + 0.16 * tone * fadeT) * (1.0 - 0.38 * joint), walk);
     base = mix(base, mix(c.rgb, vec3(0.16), smoothstep(0.56, 0.72, t1.r * 0.5 + t2.b * 0.62) * 0.75) * (0.6 + 0.8 * t1.r), paint);
+    // 草地：細草顆粒、大片深淺、踩禿枯黃的斑塊
+    float grass = step(c.a, 0.03); vec3 t4 = texture(materialParams_detail, p.zx * 1.7).rgb;
+    vec3 gc = mix(c.rgb, vec3(0.20, 0.17, 0.075), smoothstep(0.50, 0.85, t2.b * 0.6 + t3.r * 0.55) * 0.55);
+    base = mix(base, gc * (0.30 + 0.75 * t1.r + 0.65 * t4.r) * (0.62 + 0.72 * t3.b), grass);
     highp vec2 q = materialParams.aerialMap.xy + p.xz * materialParams.aerialMap.zw;
     vec3 a0 = texture(materialParams_aerial0, q).rgb, a1 = texture(materialParams_aerial1, q * 0.25).rgb, a2 = texture(materialParams_aerial2, q * 0.0625).rgb;
     float v0 = texture(materialParams_aerialValid, q).r, v1 = texture(materialParams_aerialValid, q * 0.25).g, v2 = texture(materialParams_aerialValid, q * 0.0625).b;
