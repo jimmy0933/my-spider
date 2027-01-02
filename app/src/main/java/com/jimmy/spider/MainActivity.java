@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
 
     private void startEngine(CityMap map, FilamentCityRenderer.Preload pre) {
         world = new CityWorld(map);
+        readSettings(map);
         for (int i = 0; i < 3; i++) {
             world.bestScore[i] = prefs.getInt("best_" + i, 0);
         }
@@ -72,7 +73,9 @@ public class MainActivity extends Activity {
         world.mode = CityWorld.MODE_TITLE;
 
         surfaceView = new SurfaceView(this);
-        renderer = new FilamentCityRenderer(this, surfaceView, world, sound, pre, prefs.getInt("quality", 0));
+        renderer = new FilamentCityRenderer(this, surfaceView, world, sound, pre, Math.max(0, qualityMode < 0 ? prefs.getInt("quality", 0) : qualityMode));
+        renderer.setQuality(qualityMode, prefs.getInt("quality", 0));
+        renderer.setAerial(prefs.getBoolean("aerial", true));
         renderer.qualityListener = q -> prefs.edit().putInt("quality", q).apply();
         loadStep(0);
     }
@@ -89,13 +92,15 @@ public class MainActivity extends Activity {
         hud = new HudOverlayView(this, world, renderer, new HudOverlayView.Actions() {
             @Override public void onStartLevel(int lv) {
                 synchronized (world) {
-                    world.loadLevel(lv);
+                    startLevel(lv);
                     world.mode = CityWorld.MODE_PLAY;
                 }
                 renderer.requestRebuildCity();
+                save();
                 hud.showToast(CityWorld.LV_NAME[lv] + "：按住「擺盪」鍵射絲，跟著箭頭找光環！", 3200);
             }
             @Override public void onGoHome() {
+                save();
                 synchronized (world) {
                     world.loadLevel(1);
                     world.mode = CityWorld.MODE_TITLE;
@@ -112,6 +117,7 @@ public class MainActivity extends Activity {
                     world.releaseSwing(-1, false);
                     world.mode = CityWorld.MODE_PAUSE;
                 }
+                save();
             }
             @Override public void onResumeGame() {
                 synchronized (world) {
@@ -119,6 +125,51 @@ public class MainActivity extends Activity {
                 }
             }
             @Override public boolean isMuted() { return sound.isMuted(); }
+            @Override public String continueLabel() { return saveLabel; }
+            @Override public void onContinue() {
+                boolean ok;
+                synchronized (world) {
+                    ok = world.restore(prefs.getString("save", ""));
+                    if (!ok) startLevel(world.level);
+                    world.mode = CityWorld.MODE_PLAY;
+                }
+                renderer.requestRebuildCity();
+                hud.showToast(ok ? "歡迎回來！從上次的地方繼續" : "上次的進度讀不到，重新出發！", 2600);
+            }
+            @Override public String[][] settings() {
+                return new String[][]{
+                    {"起始位置", startText()},
+                    {"畫面品質", QUALITY[qualityMode + 1]},
+                    {"聲音", sound.isMuted() ? "關" : "開"},
+                    {"空拍地面", prefs.getBoolean("aerial", true) ? "開（要連網路）" : "關"}};
+            }
+            @Override public void changeSetting(int row, int dir) {
+                if (row == 0) {
+                    int i = starts.indexOf(prefs.getString("start", ""));
+                    prefs.edit().putString("start", starts.get((Math.max(0, i) + dir + starts.size()) % starts.size())).apply();
+                } else if (row == 1) {
+                    qualityMode = (qualityMode + 1 + dir + QUALITY.length) % QUALITY.length - 1;
+                    prefs.edit().putInt("qualityMode", qualityMode).putInt("quality", 0).apply();    // 改回自動時重新從最高開始
+                    renderer.setQuality(qualityMode, 0);
+                } else if (row == 2) onToggleMute();
+                else {
+                    boolean on = !prefs.getBoolean("aerial", true);
+                    prefs.edit().putBoolean("aerial", on).apply();
+                    renderer.setAerial(on);
+                }
+            }
+            @Override public void onSetStartHere() {
+                String s;
+                synchronized (world) { s = world.px + "," + world.py + "," + world.pz + "," + world.camYaw + "," + world.placeName.replace(',', ' '); }
+                if (!starts.contains(CUSTOM)) starts.add(1, CUSTOM);
+                prefs.edit().putString("startHere", s).putString("start", CUSTOM).apply();
+                hud.showToast("已經把這裡設成出發地點", 2200);
+            }
+            @Override public void onClearSave() {
+                prefs.edit().remove("save").remove("best_0").remove("best_1").remove("best_2").apply();
+                for (int i = 0; i < 3; i++) world.bestScore[i] = 0;
+                saveLabel = null;
+            }
         });
 
         world.listener = new CityWorld.Listener() {
@@ -148,6 +199,66 @@ public class MainActivity extends Activity {
         setContentView(root);
         loading = null;
         if (resumed) renderer.onResume();
+        main.postDelayed(autoSave, 10000);
+    }
+
+    // ---- 設定與存檔（都放在 SharedPreferences，關掉 App 也不會不見）----
+    private static final String CUSTOM = "*here";       // 「把這裡設成起點」存的自訂位置
+    private static final String[] QUALITY = {"自動", "最高", "高", "中", "省電"};
+    private static final String[] LANDMARKS = {"台北老爺大酒店", "台北晶華酒店", "圓山大飯店", "行天宮", "美麗華百樂園", "台北大倉久和大飯店",
+        "臺北市立美術館", "台北萬豪酒店", "臺北轉運站", "微風廣場", "兄弟飯店", "長春市場", "中山區行政中心"};
+    private final java.util.ArrayList<String> starts = new java.util.ArrayList<>();
+    private int qualityMode = -1;                        // -1 自動
+    private String saveLabel;                            // null = 沒有存檔
+    private final Runnable autoSave = new Runnable() {
+        @Override public void run() {
+            if (destroyed) return;
+            if (resumed && world.mode == CityWorld.MODE_PLAY) save();
+            main.postDelayed(this, 10000);
+        }
+    };
+
+    private void readSettings(CityMap map) {
+        qualityMode = Math.max(-1, Math.min(3, prefs.getInt("qualityMode", -1)));
+        starts.add("");
+        if (prefs.contains("startHere")) starts.add(CUSTOM);
+        for (String n : LANDMARKS) if (map.find(n) != null) starts.add(n);
+        if (!starts.contains(prefs.getString("start", ""))) prefs.edit().remove("start").apply();
+        saveLabel = label(prefs.getString("save", null));
+    }
+
+    private String startText() {
+        String s = prefs.getString("start", "");
+        if (s.isEmpty()) return "跟著時段換";
+        if (!s.equals(CUSTOM)) return s;
+        String[] q = prefs.getString("startHere", "").split(",", -1);
+        return "我的地點" + (q.length > 4 && !q[4].isEmpty() ? "（" + q[4] + "）" : "");
+    }
+
+    private void startLevel(int lv) {
+        String s = prefs.getString("start", "");
+        world.loadLevel(lv, s.isEmpty() || s.equals(CUSTOM) ? null : s);
+        if (!s.equals(CUSTOM)) return;
+        try {
+            String[] q = prefs.getString("startHere", "").split(",", -1);
+            world.placeAt(Float.parseFloat(q[0]), Float.parseFloat(q[1]), Float.parseFloat(q[2]), Float.parseFloat(q[3]), 0.16f);
+        } catch (RuntimeException ignored) { }          // 讀不到就留在預設地點
+    }
+
+    private void save() {
+        if (world == null || world.mode == CityWorld.MODE_TITLE) return;
+        String s;
+        synchronized (world) { s = world.save(); }
+        prefs.edit().putString("save", s).apply();
+        saveLabel = label(s);
+    }
+
+    private static String label(String s) {
+        if (s == null) return null;
+        try {
+            String[] q = s.split(",", -1);
+            return CityWorld.LV_NAME[Integer.parseInt(q[0])] + (q[10].isEmpty() ? "" : "・" + q[10]) + "・光環 " + q[7];
+        } catch (RuntimeException e) { return null; }
     }
 
     @Override
@@ -179,6 +290,7 @@ public class MainActivity extends Activity {
                 world.mode = CityWorld.MODE_PAUSE;
             }
         }
+        save();
         sound.stop();
         if (renderer != null) renderer.onPause();
     }

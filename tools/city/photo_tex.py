@@ -1,0 +1,67 @@
+"""用台北街頭實景照片（src/photo，來源見 README）做外牆與店面貼圖。在 make_textures.py 之後執行。
+用法: python3 photo_tex.py <assets/textures>
+整棟照片: p_mustard p_grey p_teal p_stone；拼貼老公寓: p_pink p_conc；店面: 換掉 tw_front.png 裡的 6 格"""
+import os, sys, random
+import numpy as np, cv2
+from PIL import Image
+OUT = sys.argv[1]; D = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'src'); S = 1024
+img = lambda n: cv2.imread(f'{D}/photo/{n}.jpg').astype(np.float32)
+lum = lambda a: a @ np.array([.114, .587, .299], np.float32)
+def smooth(e0, e1, x): t = np.clip((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t)
+def wrapblur(a, s): p = int(s * 3) | 1; p = min(p, a.shape[0] - 1); return cv2.GaussianBlur(cv2.copyMakeBorder(a, p, p, p, p, cv2.BORDER_WRAP), (0, 0), s)[p:-p, p:-p]
+def flat(a, mean, k=.75):   # 去掉整片明暗不均，重複貼才看不出接縫
+    l = lum(a); lo = wrapblur(l, 150); a = a * ((lo.mean() / lo) ** k)[..., None]; return a * (mean / lum(a).mean())
+def seam(a, n=14):   # 接縫兩側交叉淡化
+    for ax in (0, 1):
+        a = np.moveaxis(a, ax, 0); w = np.linspace(.5, 0, n)[:, None, None]; h, t = a[:n].copy(), a[-n:][::-1].copy(); a[:n] = h * (1 - w) + t * w; a[-n:][::-1][:] = t * (1 - w) + h * w; a = np.moveaxis(a, 0, ax)
+    return a
+def save(name, a, m, bump=1.0):
+    a = np.clip(a, 0, 255); Image.fromarray(np.dstack([a[..., ::-1], np.clip(m, 0, 1) * 255]).astype('u1'), 'RGBA').save(f'{OUT}/tw_{name}.webp', quality=88, method=6, exact=True)   # exact: 透明處的顏色也要保留
+    l = lum(a); h = cv2.resize(wrapblur(l, 1.0) - wrapblur(l, 14), (512, 512), interpolation=cv2.INTER_AREA) / 255 * bump * (1 - .7 * cv2.resize(np.float32(m), (512, 512)))
+    gx = np.roll(h, -1, 1) - np.roll(h, 1, 1); gy = np.roll(h, -1, 0) - np.roll(h, 1, 0); n = np.dstack([-gx, gy, np.ones_like(h) * .55]); n /= np.linalg.norm(n, axis=2, keepdims=True)
+    cv2.imwrite(f'{OUT}/tw_{name}_nrm.jpg', ((n[..., ::-1] * .5 + .5) * 255).astype('u1'), [1, 90])
+def grid(xs, ys):   # 玻璃遮罩：xs/ys 是 0~1 的區段
+    m = np.zeros((S, S), np.float32)
+    for x0, x1 in xs:
+        for y0, y1 in ys: m[int(y0 * S):int(y1 * S), int(x0 * S):int(x1 * S)] = 1
+    return cv2.GaussianBlur(m, (0, 0), 1.2)
+# 芥黃磁磚＋玻璃窗（南京西路）：4 開間 x 7 樓
+m = grid([((k * 256 + 26) / S, (k * 256 + 226) / S) for k in range(4)], [(k / 7 + .006, k / 7 + .073) for k in range(7)]); save('p_mustard', seam(flat(img('mustard'), 128)), m * .8)
+# 灰褐磁磚大樓：5 層
+m = grid([(.02, .15), (.2, .35), (.4, .69), (.7, .79), (.835, .965)], [(k / 5 + .004, k / 5 + .09) for k in range(5)]); save('p_grey', seam(flat(img('grey'), 128)), m * .8)
+a = flat(img('teal'), 120, .6); hsv = cv2.cvtColor((np.clip(a, 0, 255) / 255).astype('f4'), cv2.COLOR_BGR2HSV); m = grid([(0, 1)], [(k / 3 + .01, k / 3 + .17) for k in range(3)]); hsv[..., 1] *= .72; a = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR) * 255
+save('p_teal', seam(a), m * .85)
+a = flat(img('stone'), 140); hsv = cv2.cvtColor((np.clip(a, 0, 255) / 255).astype('f4'), cv2.COLOR_BGR2HSV)
+a[880:1010, 480:680] = a[880:1010, 690:890]; a[975:1012, 290:380] = a[975:1012, 190:280]   # 蓋掉前景的樹與路燈
+m = cv2.GaussianBlur(((hsv[..., 0] > 70) & (hsv[..., 0] < 250)).astype('f4'), (0, 0), 3) * (lum(a) < 190); save('p_stone', seam(a), m * .8)
+
+# 老公寓拼貼：每格 256x256 = 一個開間 x 一層樓（3.2 x 3.35 公尺）
+def apt(name, wall, parts, seed, slab, tint=1.0):
+    r = random.Random(seed); m = np.zeros((S, S), np.float32); rs = np.random.RandomState(seed)
+    con = cv2.resize(cv2.imread(D + '/concrete034.jpg').astype('f4'), (S, S)); con = con / lum(con).mean()
+    drip = cv2.resize(rs.rand(5, 160).astype('f4'), (S, S), interpolation=cv2.INTER_CUBIC); wall = wall * (.7 + .3 * lum(con))[..., None] * (1 - .30 * np.clip(drip - .55, 0, 1) * 2)[..., None]
+    for j in range(4): y = j * 256; wall[y + 238:y + 252] *= slab; wall[y + 252:y + 256] *= .55; wall[y:y + 10] *= .8
+    def put(src, x, y, w, h, glass):
+        q = cv2.resize(src, (w, h), interpolation=cv2.INTER_AREA); q = q * np.clip(118 / lum(q).mean(), .8, 1.5) * r.uniform(.92, 1.06); xs = np.arange(x, x + w) % S
+        sh = np.ones((S, S), np.float32); sh[y + 6:min(S, y + h + 16)][:, (np.arange(x + 3, x + w + 9)) % S] = .62; wall[:] *= cv2.GaussianBlur(sh, (0, 0), 5)[..., None]
+        wall[np.ix_(range(y, y + h), xs)] = q
+        e = np.zeros((h, w), np.float32); e[h // 10:-h // 6, w // 14:-w // 14] = 1; m[np.ix_(range(y, y + h), xs)] = cv2.GaussianBlur(e, (0, 0), 3) * smooth(150, 70, lum(q)) * glass
+        for xx in (x + 4, x + w - 6):      # 窗角往下流的水痕
+            for k in range(60): wall[(y + h + k) % S, xx % S - 1:xx % S + 3] *= 1 - .16 * (1 - k / 60)
+    for j in range(4):
+        i = 0; last = None
+        while i < 4:
+            n, span, w, h, dy, g = r.choice([p for p in parts if p[0] != last and p[1] <= 4 - i]); last = n
+            put(img(n), i * 256 + (span * 256 - w) // 2 + r.randint(-8, 8), j * 256 + dy, w, h, g); i += span
+    save(name, seam(wall * tint, 6), m, 1.2)
+P = flat(img('pink'), 218, .9); P[690:1024, :120] = P[300:634, 120:240]
+white = np.hstack([P, P[:, ::-1], P, P[:, ::-1]]); white = cv2.resize(white, (S // 2, S // 2), interpolation=cv2.INTER_AREA); white = np.tile(white, (2, 2, 1))
+apt('p_pink', white.copy(), [('cage', 2, 490, 222, 12, .8), ('winac', 1, 176, 206, 22, .9), ('win1', 1, 146, 142, 54, .9), ('bay', 1, 222, 168, 44, .9), ('plants', 1, 216, 190, 36, .8), ('lattice', 1, 206, 190, 34, .8)], 3, (.8, .8, .8))
+con = cv2.resize(cv2.imread(D + '/concrete034.jpg').astype('f4'), (S, S)); con = flat(con, 176, .8); con = np.clip(con, 60, 240) * np.array([.93, .99, 1.03], 'f4')
+apt('p_conc', con, [('accage', 1, 236, 186, 36, .6), ('cage2', 1, 232, 178, 44, .8), ('win2', 1, 132, 176, 40, .7), ('win3', 1, 140, 166, 46, 1), ('strip', 2, 480, 150, 50, .9), ('mul', 1, 196, 176, 38, 1), ('teal2', 1, 216, 178, 40, 1), ('lattice', 1, 206, 190, 34, .8)], 8, (1.12, 1.12, 1.12))
+
+# 店面：第 2~7 格換成實拍
+A = cv2.imread(f'{OUT}/tw_front.png', cv2.IMREAD_UNCHANGED).astype('f4')
+for k, n, g, e in ((2, 's_nomad', 1.0, 1), (3, 's_cloth', .9, .9), (4, 's_rack', .9, .9), (5, 's_shutter', .0, 1.1), (6, 's_tailor', .55, 1.1), (7, 's_cafe', .9, 1.15)):
+    a = img(n) * e; l = lum(a); y, x = k // 4 * 512, k % 4 * 512; A[y:y + 512, x:x + 512] = np.dstack([a, g * np.clip(60 + l * .9, 0, 235)])
+Image.fromarray(np.clip(A, 0, 255).astype('u1')[..., [2, 1, 0, 3]], 'RGBA').save(f'{OUT}/tw_front.webp', quality=90, method=6, exact=True); os.remove(f'{OUT}/tw_front.png')

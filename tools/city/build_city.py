@@ -319,7 +319,11 @@ def lin(h, a=0.0):
 def mul(c, k): return (c[0] * k, c[1] * k, c[2] * k, c[3])
 
 # 材質代號（與 CityAssets.java 一致）
-F_APT, F_BALC, F_TOWER, F_OFFICE, F_GLASS, F_HOTEL, F_SHOP, F_BLANK, VCOL, GROUND, SIGN = range(11)
+F_APT, F_BALC, F_TOWER, F_OFFICE, F_GLASS, F_HOTEL, F_SHOP, F_BLANK, VCOL, GROUND, SIGN, P_MUST, P_GREY, P_TEAL, P_STONE, P_PINK, P_CONC = range(17)
+# 貼圖一張涵蓋幾個開間、幾層樓；每開間寬、每層高（公尺）
+FAC = {F_APT: (4, 4, 3.2, 3.35), F_BALC: (4, 4, 3.2, 3.35), F_TOWER: (4, 4, 3.2, 3.35), F_OFFICE: (4, 4, 3.2, 3.7), F_GLASS: (4, 4, 3.2, 3.9), F_HOTEL: (4, 4, 3.2, 3.5),
+       P_MUST: (4, 7, 6.0, 3.5), P_GREY: (5, 5, 4.4, 3.4), P_TEAL: (8, 3, 2.05, 3.7), P_STONE: (10, 6, 3.6, 3.5), P_PINK: (4, 4, 3.2, 3.35), P_CONC: (4, 4, 3.2, 3.35)}
+OLD = (F_APT, F_BALC, P_PINK, P_CONC)
 MATTE, GLOSS, GLOW = 0.0, 0.5, 1.0     # 頂點 alpha 的意義
 TILES = [lin(c, 0) for c in ('#f3ead8', '#e6dccb', '#efe6dd', '#d9cfc2', '#e9d8c8', '#dfe3e0', '#cfc6b8', '#ead9d0', '#c9b8a6', '#dcd3c0')]
 DARKT = [lin(c, 0) for c in ('#d9cdbb', '#b08d78', '#cdbba6', '#a79a8e', '#e3dccf', '#c2bcb2', '#e8dfd0', '#c9a78f', '#b9b4ae', '#d6d3cc')]
@@ -499,13 +503,10 @@ walls, extras, lamps, trees, BAD = [], [], [], [], [0]
 def style(b):
     u = hsh('s', b['id']); h = b['h'] - b['base']; k = b['kind']
     if k == 'hotel' or '酒店' in b['name'] or '飯店' in b['name']: return F_HOTEL
-    if k in ('office',): return F_GLASS if u < .45 else F_OFFICE
-    if k in ('commercial', 'retail', 'transportation', 'hospital', 'school', 'industrial'): return F_OFFICE if h < 24 or u < .6 else F_GLASS
-    if h < 12: return F_APT
-    if h < 24: return F_APT if u < .55 else F_BALC
-    if b['d'] < 25 and u < .30: return F_OFFICE if u < .2 else F_GLASS
-    return F_TOWER if u < .72 else F_BALC
-FH = {F_APT: 3.35, F_BALC: 3.35, F_TOWER: 3.35, F_OFFICE: 3.7, F_GLASS: 3.9, F_HOTEL: 3.5}
+    office = k in ('office', 'commercial', 'retail', 'transportation', 'hospital', 'school', 'industrial')
+    if office or (b['d'] < 25 and h > 21 and u < .38): v = hsh('st', b['id']); return P_GREY if v < .24 else P_TEAL if v < .46 else P_MUST if v < .62 else F_OFFICE if v < .76 else P_STONE if v < .86 else F_GLASS
+    if h < 24: return P_PINK if u < .34 else P_CONC if u < .62 else F_BALC if u < .82 else F_APT
+    return P_STONE if u < .52 else F_TOWER if u < .80 else P_GREY if u < .92 else F_BALC
 SHED = [lin(c, .2) for c in ('#4f8f6a', '#3f7fa3', '#9a4b3c', '#a9adaa', '#6fa08a', '#c7ccc8')]
 LCOL = [lin('#9fa09b'), lin('#a3937f'), lin('#8fa08c'), lin('#b0aca4')]
 def tile_of(x, z): return int(math.floor(x / TILE)), int(math.floor(z / TILE))
@@ -518,20 +519,40 @@ def lod_b(b, mat, tc, sinks, e0):
     for a, c in zip(q, q[1:] + q[:1]):
         L = math.dist(a, c)
         if L < 1: continue
-        fl, bays = max(1, round((h - base) / 3.5)), max(1, round(L / 3.2))
-        for m in sinks: m.quad([(c[0], base, c[1]), (a[0], base, a[1]), (a[0], h, a[1]), (c[0], h, c[1])], [(0, fl / 4), (bays / 4, fl / 4), (bays / 4, 0), (0, 0)], (c[1] - a[1], 0, a[0] - c[0]), tc)
+        nb, nf, bw, fh = FAC[mat]; fl, bays = max(1, round((h - base) / fh)), max(1, round(L / bw))
+        for m in sinks: m.quad([(c[0], base, c[1]), (a[0], base, a[1]), (a[0], h, a[1]), (c[0], h, c[1])], [(0, fl / nf), (bays / nb, fl / nf), (bays / nb, 0), (0, 0)], (c[1] - a[1], 0, a[0] - c[0]), tc)
     v, T = tri(Polygon(q)); idx = []
     for a, d, c in T:
         k = (v[d][0] - v[a][0]) * (v[c][1] - v[a][1]) - (v[d][1] - v[a][1]) * (v[c][0] - v[a][0]); idx += [int(a), int(c), int(d)] if k > 0 else [int(a), int(d), int(c)]
     rc = LCOL[int(hsh('r', b['id']) * 4)]
     for m in [ML(GROUND, *b['c'])] + ([M(GROUND, *b['c'])] if len(sinks) > 1 else []): m.poly([(x, h, z) for x, z in v], [(x / 4, z / 4) for x, z in v], (0, 1, 0), (rc[0], rc[1], rc[2], .05), idx, (1, 0, 0))
+STEEL = [lin(c, .3) for c in ('#b9bdbb', '#8b8f8a', '#dadcd6', '#6c5f52')]
+TIN = [lin(c, .2) for c in ('#4f9a78', '#5aa58a', '#9fb0ad', '#3f86a0', '#b06a4c')]
+def fitout(a, c, o, L, y0, fh, fl, i):
+    """老公寓臨街面的立體配件：外凸鐵窗、冷氣室外機、雨棚、落水管（只在靠近時顯示）"""
+    ux, uz = (c[0] - a[0]) / L, (c[1] - a[1]) / L; yaw = math.atan2(-uz, ux); v = M(VCOL, (a[0] + c[0]) / 2, (a[1] + c[1]) / 2, True); n = int(L // 3.2)
+    def P(s, d): return a[0] + ux * s + o[0] * d, a[1] + uz * s + o[1] * d
+    for f in range(min(fl, 5)):
+        y = y0 + f * fh
+        for k in range(n):
+            u = hsh('fit', i, f, k); s = (k + .5) * L / n
+            if u < .16:      # 外凸鐵窗
+                st = STEEL[int(hsh('sc', i, k) * 4)]; x, z = P(s, .3); v.box(x, y + .72, z, 2.3, .06, .6, st, yaw); x, z = P(s, .38); v.box(x, y + 2.42, z, 2.5, .05, .8, TIN[int(hsh('tn', i, f) * 5)], yaw)
+                for q in range(5): x, z = P(s - 1.12 + q * .56, .58); v.quad([(x + ux * .02, y + .75, z + uz * .02), (x - ux * .02, y + .75, z - uz * .02), (x - ux * .02, y + 2.4, z - uz * .02), (x + ux * .02, y + 2.4, z + uz * .02)], [(0, 0)] * 4, (o[0], 0, o[1]), st)
+                for h_ in (1.25, 1.85): x, z = P(s, .585); v.quad([(x + ux * 1.14, y + h_, z + uz * 1.14), (x - ux * 1.14, y + h_, z - uz * 1.14), (x - ux * 1.14, y + h_ + .04, z - uz * 1.14), (x + ux * 1.14, y + h_ + .04, z + uz * 1.14)], [(0, 0)] * 4, (o[0], 0, o[1]), st)
+            elif u < .36:    # 分離式冷氣
+                x, z = P(s + (1.0 if u < .26 else -1.0), .24); v.box(x, y + .62, z, .82, .58, .32, lin('#d9dad5', .15), yaw); x, z = P(s + (1.0 if u < .26 else -1.0) - .12, .41); R_ = .2
+                K = [(x + ux * R_ * math.cos(t), y + .62 + R_ * math.sin(t), z + uz * R_ * math.cos(t)) for t in [q * math.pi / 4 for q in range(8)]][::-1]; v.poly(K, [(0, 0)] * 8, (o[0], 0, o[1]), lin('#55585a', .1), [w_ for q in range(1, 7) for w_ in (0, q, q + 1)], (ux, 0, uz))
+            elif u < .44: x, z = P(s, .42); v.box(x, y + 2.5, z, 2.2, .05, .84, TIN[int(u * 1000) % 5], yaw)      # 遮雨棚
+    if hsh('pipe', i) < .7 and L > 5: x, z = P(.35, .07); v.box(x, y0 + fl * fh / 2, z, .1, fl * fh, .1, lin('#b9bbb4'), yaw, False)
 def build_b(b):
     st = b['st'] = style(b); p, q, h, base = b['p'], b['q'], b['h'], b['base']; i = b['id']; e0 = b['e']
     pal = DARKT if st == F_TOWER else TILES; tc = pal[int(hsh('c', i) * len(pal))]
+    if st in FAC and st >= P_MUST: tc = mul(tc, 1.0); k_ = .62 if st in (P_PINK, P_CONC) else .25; tc = tuple(1 - (1 - v) * k_ for v in tc[:3]) + (0,)
     if st == F_GLASS: tc = [lin('#ffffff'), lin('#dfeef2'), lin('#e9e3d6'), lin('#cfdde6')][int(hsh('c', i) * 4)]
     if b['kind'] == 'temple': tc = lin('#c9503a')
     seed = hsh('seed', i); tc = (tc[0], tc[1], tc[2], seed)
-    lodm = {F_APT: F_APT, F_BALC: F_APT, F_HOTEL: F_APT, F_TOWER: F_TOWER, F_OFFICE: F_TOWER, F_GLASS: F_GLASS}[st]; sinks = [ML(lodm, *b['c'])] + ([M(lodm, *b['c'])] if not b['det'] and tile_of(*b['c']) in DET else [])
+    lodm = {F_APT: P_PINK, F_BALC: P_PINK, F_HOTEL: F_TOWER, F_OFFICE: F_TOWER}.get(st, st); sinks = [ML(lodm, *b['c'])] + ([M(lodm, *b['c'])] if not b['det'] and tile_of(*b['c']) in DET else [])
     if h - base > 3: lod_b(b, lodm, tc, sinks, e0)
     if not b['det']: return
     shop0 = base == 0 and b['kind'] not in ('temple', 'school', 'church') and h > 7.5
@@ -550,7 +571,7 @@ def build_b(b):
         face = dist < 11 and not hid
         gf = 4.0 if (face and shop0 and L > 2.6) else 0.0
         mt = st if not hid else F_BLANK
-        if L < 2.4 and st in (F_APT, F_BALC, F_TOWER, F_HOTEL): mt = F_BLANK
+        if L < 2.4 and st in (*OLD, F_TOWER, F_HOTEL): mt = F_BLANK
         if b['kind'] == 'temple': mt = F_BLANK
         def wall(mat, ya, yb, u0, u1, va, vb, col):
             M(mat, *m).quad([(c[0], ya + e0 - (4 if ya == 0 and e0 else 0), c[1]), (a[0], ya + e0 - (4 if ya == 0 and e0 else 0), a[1]), (a[0], yb + e0, a[1]), (c[0], yb + e0, c[1])], [(u0, va), (u1, va), (u1, vb), (u0, vb)], N, col)
@@ -558,8 +579,9 @@ def build_b(b):
         ya = max(y0, gf)
         if mt == F_BLANK: wall(F_BLANK, ya, h, 0, L / 12, (h - ya) / 12, 0, tc)
         else:
-            fl = max(1, round((h - ya) / FH[st])); bays = max(1, round(L / 3.2)); off = int(hsh('o', i) * 4) / 4
-            wall(mt, ya, h, off, off + bays / 4, fl / 4, 0, tc)
+            nb, nf, bw, fh = FAC[mt]; fl = max(1, round((h - ya) / fh)); bays = max(1, round(L / bw)); off = int(hsh('o', i) * nb) / nb
+            wall(mt, ya, h, off, off + bays / nb, fl / nf, 0, tc)
+            if face and L > 3 and base == 0 and st in OLD: fitout(a, c, (ox, oz), L, ya + e0, (h - ya) / fl, fl, i)
         # 女兒牆與樓層線腳
         if L > 1.2: M(VCOL, *m).quad([(a[0], h + e0, a[1]), (c[0], h + e0, c[1]), (c[0], h + e0 + .9, c[1]), (a[0], h + e0 + .9, a[1])], [(0, 0)] * 4, (-N[0], 0, -N[2]), mul(tc[:3] + (0,), .8))
         if L > 1.2: wall(F_BLANK, h, h + .9, 0, L / 12, .08, 0, tc)
@@ -578,7 +600,7 @@ def build_b(b):
             if inner.contains(Point(x, z)) and all(math.dist((x, z), o) > 3.4 for o in pts_): pts_.append((x, z))
         v = M(VCOL, rp.x, rp.y, True)
         # 頂樓加蓋鐵皮屋：有碰撞，所以當成建築
-        if pts_ and h < 30 and ar > 90 and hsh('shed', i) < .5 and st in (F_APT, F_BALC):
+        if pts_ and h < 30 and ar > 90 and hsh('shed', i) < .5 and st in OLD:
             x, z = pts_.pop(0); W = min(9, math.sqrt(inner.area) * .7); D_ = W * .7; r_ = affinity.rotate(box(x - W / 2, z - D_ / 2, x + W / 2, z + D_ / 2), -math.degrees(yaw), origin=(x, z))
             if p.buffer(-.4).contains(r_): extras.append((r_, h + e0, h + e0 + 2.7, SHED[int(hsh('sc', i) * 6)], yaw, x, z, W, D_)); pts_ = [o for o in pts_ if not r_.buffer(1.3).contains(Point(o))]
         elif pts_ and h > 20:
@@ -635,8 +657,15 @@ for x, z, a in lamps:
 def scooter(v, x, z, a, col, rider=False):
     c_, s_ = math.cos(a), math.sin(a); K = lin('#1c1d20', .3)
     if not rider:
-        def B(f, y, w, h, l, c, t=True): v.box(x + f * c_, y, z - f * s_, l, h, w, c, a, t)
-        B(0, .24, .12, .46, 1.68, K, False); B(-.38, .52, .34, .36, .85, col); B(.5, .58, .36, .7, .16, col); B(-.35, .76, .28, .1, .72, K); B(.56, 1.0, .62, .06, .08, K); return
+        def ex(P, w, c, sd=0):    # 側面多邊形往左右各拉 w/2
+            n = len(P); W_ = lambda p, q: (x + p[0] * c_ + q * s_, y_ + p[1], z - p[0] * s_ + q * c_); y_ = 0
+            for q, t in ((w / 2, 1), (-w / 2, -1)):
+                R = [W_(p, sd + q) for p in (P if t > 0 else P[::-1])]; v.poly(R, [(0, 0)] * n, (s_ * t, 0, c_ * t), c, [k_ for j in range(1, n - 1) for k_ in (0, j, j + 1)], (c_, 0, -s_))
+            for p, q in zip(P, P[1:] + P[:1]):
+                nx_, ny_ = q[1] - p[1], p[0] - q[0]; v.quad([W_(p, sd + w / 2), W_(p, sd - w / 2), W_(q, sd - w / 2), W_(q, sd + w / 2)], [(0, 0)] * 4, (nx_ * c_, ny_, -nx_ * s_), c)
+        for f in (-.62, .62): ex([(f + .25 * math.cos(t), .25 + .25 * math.sin(t)) for t in [k_ * math.pi / 3 for k_ in range(6)]], .1, K)
+        ex([(-.92, .52), (-.5, .34), (-.16, .3), (-.1, .66), (-.86, .72)], .3, col); ex([(.38, .3), (.56, .3), (.62, .62), (.5, 1.0), (.4, 1.0)], .34, col); B0 = [(-.2, .26), (.44, .26), (.44, .34), (-.2, .34)]; ex(B0, .3, K)
+        ex([(-.84, .72), (-.06, .68), (-.12, .8), (-.84, .84)], .26, K); ex([(.4, .98), (.48, 1.0), (.38, 1.06)], .62, K); ex([(.5, .8), (.64, .76), (.56, .9)], .2, lin('#f4f1e2', .5)); ex([(-.95, .56), (-.85, .56), (-.88, .7)], .18, lin('#b01c18', .5)); return
     def B(f, y, w, h, l, c, sd=0): v.box(x + f * c_ + sd * s_, y, z - f * s_ + sd * c_, l, h, w, c, a)
     for f in (-.62, .62): B(f, .24, .12, .46, .44, K)
     B(-.38, .52, .34, .34, .85, col); B(.12, .28, .34, .1, .6, K); B(.5, .62, .36, .62, .14, col); B(-.35, .74, .28, .1, .72, K)
@@ -653,8 +682,9 @@ for r in near_:
         o = sd * (r['w'] / 2 + (1.3 if r['c'] != 'residential' else -.9)); k = 0
         for x, z, a in along(r, 1.0, o):
             k += 1
-            if hsh('pk', r['id'], sd, k // 9) > .075 or k % 9 > 5 or not inside(x, z, -5) or jd(x, z) < r['w'] * .5 + 7 or not free(x, z, 1.0): continue
+            if hsh('pk', r['id'], sd, k // 9) > (.12 if r['c'] != 'residential' else .08) or k % 9 > 6 or not inside(x, z, -5) or jd(x, z) < r['w'] * .5 + 7 or not free(x, z, 1.0): continue
             scooter(M(VCOL, x, z, True), x, z, a + math.pi / 2 * sd + .12, SC[int(hsh('pc', round(x, 1), round(z, 1)) * 7)]); parked += 1
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'streets.py')).read())
 proto = Mesh(); scooter(proto, 0, 0, math.pi / 2, lin('#e8e8e6', .5), True)
 
 # 廟宇：橘瓦燕尾屋頂

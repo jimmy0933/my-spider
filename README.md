@@ -12,14 +12,17 @@
 - `game/CityWorld.java`：擺盪、飛躍、爬牆、光環、車流、行人
 - `filament/CityTiles.java`：在背景讀取城市區塊（480 公尺一格，靠近才載入精細版）
 - `filament/FilamentCityRenderer.java`：渲染、近距離細節切換、自動降畫質
-- `ui/HudOverlayView.java`、`ui/LoadingView.java`：介面
+- `ui/HudOverlayView.java`、`ui/LoadingView.java`：介面、設定畫面
+
+設定（起始位置、畫面品質、聲音、空拍地面）與進度存在手機的 SharedPreferences：遊玩中每 10 秒、暫停、離開時自動存，標題畫面按「繼續上次」接著玩。
 
 ## 重新產生城市
 
 ```
-pip install shapely mapbox_earcut numpy scipy pillow pyarrow fonttools
+pip install shapely mapbox_earcut numpy scipy pillow opencv-python-headless pyarrow fonttools
 python3 tools/city/build_city.py <資料夾> app/src/main/assets/city
 python3 tools/city/make_textures.py app/src/main/assets/textures
+python3 tools/city/photo_tex.py app/src/main/assets/textures     # 實拍外牆與店面，要接在上一行後面
 matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.filamat tools/materials/<名稱>.mat
 ```
 
@@ -30,12 +33,13 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 - `places.parquet`、`buildings.parquet`：Overture Maps 2026-12-16.0 同範圍的店家與建築
 - `N25E121.hgt.gz`：AWS Terrain Tiles（elevation-tiles-prod）的高程
 
+`streets.py` 放紅綠燈、公車站（OSM 真實站位）、機車停等區、標線型人行道等街道設施。
 `signs.py` 負責整理店名、挑掉不適合小朋友的店、把招牌掛到最近的臨街外牆；沒有店家資料的牆面不會編造店名。
 產出 `world.bin`（碰撞、路網、地形、河面）、`lod.bin`（全區遠景）、`t_*_*.bin`（精細區塊）、`glyphs.bin`（招牌字）。
 
 `veil.bin` 是空拍影像被打馬賽克（機場、管制區）的範圍，用 `python3 tools/city/veil.py app/src/main/assets/city/veil.bin` 產生；只有 0/1 格子，不含影像。
 `matc` 版本要跟 Filament 一樣是 1.70.0。
-沒有高度資料的建築用樓層數或類型估算；外牆樣式是示意，不是實景；店家位置以地圖資料為準，可能缺漏或過時。
+沒有高度資料的建築用樓層數或類型估算；外牆照片取自台北街頭的真實大樓與公寓，但不是每一棟自己的照片；店家位置以地圖資料為準，可能缺漏或過時。
 
 `archive/newyork/` 是 v7 紐約版的素材，不會打包進 App。
 
@@ -46,13 +50,28 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 - 地形：AWS Terrain Tiles（SRTM 等公開高程資料）
 - 空拍影像：內政部國土測繪中心「正射影像（通用版）」WMTS（https://maps.nlsc.gov.tw/ ），只在遊戲中連線顯示；repo 與 APK 都不含影像
 - 樓層數：臺北市建築管理工程處「臺北市建築執照套繪圖」（https://data.gov.tw/dataset/151936 ，政府資料開放授權條款第1版）
+- 街景照片（Wikimedia Commons，已裁切、校正透視與調整明暗，裁切後的圖在 `tools/city/src/photo/`）：
+  - Supanut Arunoprayote，[Buildings in Zhongshan District 07.23 (2)](https://commons.wikimedia.org/wiki/File:Buildings_in_Zhongshan_District_07.23_(2).jpg)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)（`mustard`、`grey` 兩面外牆）
+  - DONGIE 829 EFUOA，`TW 台灣 Taiwan 台北 Taipei 中山區 Zhongshan 建國北路 Jianguo North Road March 2024 R12S 03.jpg`，CC0
+  - DONGIE 829 EFUOA，`TW 台灣 Taiwan 台北 Taipei 中山區 Zhongshan 建國北路 Jianguo North Road March 2024 R12S 25 Helix 合聯汽車服務中心.jpg`，CC0
+  - DONGIE 829 EFUOA，`TW 台灣 Taiwan 台北 Taipei 中山區 Zhongshan 松江路 Songjiang Road March 2024 R12S 39.jpg`，CC0
+  - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 大安區 Da'An 永康街 Yongkang Street March 2024 R12S 629.jpg`，CC0
+  - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 大安區 Da'An 永康街 Yongkang Street clothing shop March 2024 R12S 600.jpg`，CC0
+  - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 大安區 Da'An 永康街 Yongkang Street clothing shop March 2024 R12S 610.jpg`，CC0
+  - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 大安區 Da'An 永康街 Yongkang Street morning March 2024 R12S 107.jpg`，CC0
+  - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 大安區 Da'An 永康街 Yongkang Street morning March 2024 R12S 110.jpg`，CC0
+  - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 大安區 Da'An 永康街 Yongkang Street morning March 2024 R12S 112.jpg`，CC0
+  - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 大安區 Da'An 麗水街 Lishui Street shop 東門西服店 Tailor March 2024 R12S 01.jpg`，CC0
+  - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 永康街 YongKang Street shop 富麗華不動產 real estate agent March 2024 R12S 01.jpg`，CC0
+  - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 永康街 YongKang Street shop 蝦皮店 March 2024 R12S.jpg`，CC0
+- 行人：Microsoft Rocketbox Avatar Library（MIT，© 2020 Microsoft，授權全文在 `tools/people/LICENSE-rocketbox.txt`），由 `tools/people/convert.js` 減面與合併貼圖
 - 水泥紋理：ambientCG Concrete034（CC0）
 - Google Filament 1.70.0：Apache-2.0
 - HDRI 天空、柏油貼圖、樹皮葉片貼圖：Poly Haven (CC0)
-- 車輛基底模型：`kayquer/scitizia-frota-64` (CC0-1.0)
+- 車輛基底模型：`kayquer/scitizia-frota-64` (CC0-1.0)，`tools/vehicles/civil.py` 改成一般市區車輛，公車為自製
 - 人形基底網格：three.js `Xbot.glb` (MIT)、Khronos `CesiumMan.glb` (CC BY 4.0)
 
 ## 發佈新版
 
 1. 先確認 repo 已設定 4 個簽章 secrets（缺少時 workflow 會停下並提醒）。
-2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.2.0`）；只會保留最新的 release。
+2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.3.0`）；只會保留最新的 release。

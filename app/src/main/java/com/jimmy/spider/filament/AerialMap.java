@@ -181,14 +181,25 @@ final class AerialMap {
 
     private void uploadValid() {
         ByteBuffer b = ByteBuffer.allocateDirect(N * N * 4);
-        for (int i = 0; i < N * N; i++) for (int l = 0; l < 4; l++) b.put((byte) (l < LEVELS ? (int) (fade[l][i] * 255f) : 255));
+        for (int i = 0; i < N * N; i++) for (int l = 0; l < 4; l++) b.put((byte) (l < LEVELS ? (enabled ? (int) (fade[l][i] * 255f) : 0) : 255));
         b.flip();
         valid.setImage(engine, 0, new Texture.PixelBufferDescriptor(b, Texture.Format.RGBA, Texture.Type.UBYTE));
         dirty = false;
     }
 
+    private boolean enabled = true, appPaused;
+
+    /** 設定裡關掉空拍影像：不再下載，已經有的也不顯示 */
+    void setEnabled(boolean on) {
+        enabled = on;
+        paused = appPaused || !on;
+        synchronized (lock) { lock.notifyAll(); }
+        uploadValid();
+    }
+
     void setPaused(boolean p) {
-        paused = p;
+        appPaused = p;
+        paused = p || !enabled;
         synchronized (lock) { lock.notifyAll(); }
         HttpResponseCache c = p ? HttpResponseCache.getInstalled() : null;
         if (c != null) new Thread(c::flush).start();

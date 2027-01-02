@@ -1,5 +1,5 @@
 material { name : tw_facade, shadingModel : lit, flipUV : false, requires : [ uv0, color, tangents ],
-  parameters : [ { type : sampler2d, name : albedoMap }, { type : sampler2d, name : normalMap }, { type : sampler2d, name : frontMap }, { type : float, name : glow }, { type : float, name : litRatio } ] }
+  parameters : [ { type : sampler2d, name : albedoMap }, { type : sampler2d, name : normalMap }, { type : sampler2d, name : frontMap }, { type : float, name : glow }, { type : float, name : litRatio }, { type : float3, name : cells } ] }
 fragment {
   float h21(highp vec2 p) { highp vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   // 騎樓：視線穿過柱子間的開口，再走 3 公尺才碰到店面；地磚與天花板也照實際角度算
@@ -25,10 +25,10 @@ fragment {
     prepareMaterial(m);
     vec4 t = texture(materialParams_albedoMap, uv); vec4 c = getColor(); float g = t.a;
     if (materialParams.litRatio > 1.5) { arcade(uv, t, c, m); return; }
-    highp vec2 cell = floor(uv * 4.0) + floor(c.a * 255.0) * 7.0; float a = h21(cell), b = h21(cell + 19.7);
-    float lit = step(1.0 - materialParams.litRatio, a); vec2 f = fract(uv * 4.0);
+    highp vec2 cell = floor(uv * materialParams.cells.xy) + floor(c.a * 255.0) * 7.0; float a = h21(cell), b = h21(cell + 19.7);
+    float lit = step(1.0 - materialParams.litRatio, a); vec2 f = fract(uv * materialParams.cells.xy); float photo = materialParams.cells.z;
     vec3 warm = mix(vec3(1.0, 0.70, 0.36), vec3(0.80, 0.90, 1.0), step(0.62, b));
-    m.baseColor.rgb = mix(t.rgb * c.rgb, t.rgb * 0.75, g);
-    m.roughness = mix(0.86, 0.10, g); m.reflectance = mix(0.4, 0.85, g); m.metallic = 0.0;
-    m.emissive = vec4(warm * g * lit * (0.35 + 0.65 * (1.0 - f.y)) * (0.45 + 0.55 * b) * materialParams.glow, 0.0);
+    m.baseColor.rgb = mix(t.rgb * c.rgb, t.rgb * mix(0.75, 0.95, photo), g);
+    m.roughness = mix(0.86, mix(0.10, 0.22, photo), g); m.reflectance = mix(0.4, 0.85, g); m.metallic = 0.0;
+    m.emissive = vec4(warm * g * lit * (0.35 + 0.65 * (1.0 - f.y)) * (0.45 + 0.55 * b) * materialParams.glow * mix(1.0, 0.25 + 2.2 * dot(t.rgb, vec3(0.333)), photo), 0.0);
   } }

@@ -150,7 +150,11 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     private Material matFacade, matSolid, matGround, matSign, matPbr, matFx;
     private MaterialInstance miSolid, miGround, miSign, miWeb, miAnchorGlow, miRing, miDarkMetal;
     /** 順序與 tools/city/build_city.py 的材質代號 0..7 相同 */
-    private static final String[] FACADES = {"apt", "balc", "tower", "office", "glass", "hotel", "shop", "blank"};
+    private static final String[] FACADES = {"apt", "balc", "tower", "office", "glass", "hotel", "shop", "blank",
+        "p_mustard", "p_grey", "p_teal", "p_stone", "p_pink", "p_conc"};          // p_ 開頭是台北街景實拍，在城市資料裡的編號從 11 起
+    /** 每張外牆貼圖裡有幾格窗 x 幾層樓（夜間亮燈以此為單位），第三個數字 1 = 實拍 */
+    private static final float[][] CELLS = {{4, 7, 1}, {5, 5, 1}, {8, 3, 1}, {10, 6, 1}, {4, 4, 1}, {4, 4, 1}};
+    private static final int PHOTO0 = 8;
     private static final int MAT_SHOP = 6, MAT_SOLID = 8, MAT_GROUND = 9, MAT_SIGN = 10;
     private final MaterialInstance[] miFacade = new MaterialInstance[FACADES.length];
 
@@ -225,7 +229,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         Animator[] animators;
         int used = 0;
     }
-    private final PedPool[] pedPools = new PedPool[4];
+    private final PedPool[] pedPools = new PedPool[10];
 
     // Static instanced prop assets
     private final ArrayList<FilamentAsset> allAssets = new ArrayList<>();
@@ -402,11 +406,22 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         propX = 1e9f;
     }
 
+    private boolean autoQuality = true;
+    /** 設定畫面：mode = -1 自動（太慢會自己降），0~3 固定 */
+    public void setQuality(int mode, int level) {
+        autoQuality = mode < 0;
+        slowFrames = 0; frameSum = 0f; frameCount = 0;
+        int q = mode < 0 ? level : mode;
+        if (q != quality) applyQuality(q);
+    }
+    public void setAerial(boolean on) { aerialOn = on; if (aerial != null) aerial.setEnabled(on); }
+    private boolean aerialOn = true;
+
     private float nearRange() { return quality == 0 ? 330f : quality == 1 ? 270f : quality == 2 ? 200f : 150f; }
 
     /** 連續一段時間低於約 40 fps 就降一級 */
     private void watchFrameRate(float rawDt) {
-        if (quality >= 3 || rawDt > 0.5f) return;
+        if (!autoQuality || quality >= 3 || rawDt > 0.5f) return;
         frameSum += rawDt;
         if (++frameCount < 90) return;
         float avg = frameSum / frameCount;
@@ -500,10 +515,12 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         texFlatNrm = createSolidTexture(128, 128, 255, Texture.InternalFormat.RGBA8);
         TextureSampler repS = makeSampler(TextureSampler.WrapMode.REPEAT);
 
-        Texture front = loadTexture("textures/tw_front.png", true);
+        Texture front = loadTexture("textures/tw_front.webp", true);
         for (int i = 0; i < FACADES.length; i++) {
             MaterialInstance mi = track(matFacade.createInstance());
-            mi.setParameter("albedoMap", loadTexture("textures/tw_" + FACADES[i] + ".png", true), repS);
+            mi.setParameter("albedoMap", loadTexture("textures/tw_" + FACADES[i] + (i >= PHOTO0 ? ".webp" : ".png"), true), repS);
+            float[] cl = i >= PHOTO0 ? CELLS[i - PHOTO0] : new float[]{4, 4, 0};
+            mi.setParameter("cells", cl[0], cl[1], cl[2]);
             mi.setParameter("normalMap", loadTexture("textures/tw_" + FACADES[i] + "_nrm.jpg", false), repS);
             mi.setParameter("frontMap", front, makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE));
             miFacade[i] = mi;
@@ -514,6 +531,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         miGround = track(matGround.createInstance());
         miGround.setParameter("detail", loadTexture("textures/asphalt_detail_alb.jpg", true), repS);
         aerial = new AerialMap(appContext, assets, engine, miGround);
+        aerial.setEnabled(aerialOn);
 
         miWeb = makeFx(0.92f, 0.96f, 1.0f, 1.0f, 2.2f);
         miAnchorGlow = makeFx(0.88f, 0.96f, 1.0f, 1.0f, 4.5f);
@@ -696,10 +714,9 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     }
 
     private void loadPedestrians() {
-        String[] pedFiles = {"models/ped_0.glb", "models/ped_1.glb", "models/ped_2.glb", "models/ped_3.glb"};
-        int pedCap = 14;
-        for (int p = 0; p < 4; p++) {
-            ByteBuffer buf = readAssetDirect(pedFiles[p]);
+        int pedCap = 6;
+        for (int p = 0; p < pedPools.length; p++) {
+            ByteBuffer buf = readAssetDirect("models/ped_" + p + ".glb");
             if (buf == null) continue;
             PedPool pool = new PedPool();
             pool.instances = new FilamentInstance[pedCap];
@@ -801,7 +818,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     }
 
     private MaterialInstance material(int mat) {
-        return mat == MAT_SOLID ? miSolid : mat == MAT_GROUND ? miGround : mat == MAT_SIGN ? miSign : miFacade[mat];
+        return mat == MAT_SOLID ? miSolid : mat == MAT_GROUND ? miGround : mat == MAT_SIGN ? miSign : miFacade[mat < PHOTO0 ? mat : mat - 3];
     }
 
     private BuiltMesh upload(CityTiles.Mesh m) {
@@ -951,7 +968,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             // Apply varied metallic body color to sedans & SUVs
             if (t == CityWorld.VEH_SEDAN || t == CityWorld.VEH_SUV) {
                 for (MaterialInstance mi : vp.paintMis[idx]) {
-                    if ("Paint".equals(mi.getName())) {
+                    if ("Paint".equals(mi.getName()) || "Body".equals(mi.getName())) {
                         mi.setParameter("baseColorFactor", Colors.RgbaType.SRGB, c.r, c.g, c.b, 1.0f);
                     }
                 }
@@ -968,7 +985,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
         }
         for (int i = 0; i < world.pedestrians.size(); i++) {
             CityWorld.Pedestrian ped = world.pedestrians.get(i);
-            int pIdx = i % 4;
+            int pIdx = i % pedPools.length;
             PedPool pp = pedPools[pIdx];
             if (pp == null || pp.used >= pp.instances.length) continue;
             PedBinding pb = new PedBinding();
@@ -1401,7 +1418,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
                 continue;
             }
             float ry = (float) Math.toDegrees(Math.atan2(ped.dirX, ped.dirZ));
-            float sc = ped.height / 1.76f;
+            float sc = ped.height / 1.66f;
             setTransformWithRest(inst.getRoot(), pp.rootRestM, ped.x, world.map.ground(ped.x, ped.z), ped.z, ry, sc, sc, sc);
             // applyAnimation() 每呼叫一次就會重算整個場景的座標，所以只讓附近的行人輪流更新
             Animator anim = pp.animators[pedBind.instIdx];
@@ -1411,7 +1428,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
                 animBudget--;
                 pedBind.wait = 0;
                 float dur = Math.max(0.1f, anim.getAnimationDuration(0));
-                float t = ped.pauseTimer > 0f ? 0f : ((ped.walkPhase / CityWorld.T2) * dur * 1.4f) % dur;
+                float t = ped.pauseTimer > 0f ? 0f : ((ped.walkPhase / CityWorld.T2) * dur) % dur;
                 anim.applyAnimation(0, t);
                 anim.updateBoneMatrices();
             }

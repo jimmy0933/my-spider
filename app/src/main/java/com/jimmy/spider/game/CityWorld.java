@@ -148,9 +148,13 @@ public final class CityWorld {
 
     public CityWorld(CityMap map) { this.map = map; }
 
-    public void loadLevel(int lv) {
+    public void loadLevel(int lv) { loadLevel(lv, null); }
+
+    /** startName：從哪一棟樓的屋頂出發；null 或找不到就用這個時段的預設地點 */
+    public void loadLevel(int lv, String startName) {
         this.level = Math.max(0, Math.min(2, lv));
-        CityMap.Solid start = map.find(LV_START[this.level]);
+        CityMap.Solid start = startName == null ? null : map.find(startName);
+        if (start == null) start = map.find(LV_START[this.level]);
         if (start == null) start = map.solids[0];
         // 從面向台北 101 那一側的屋頂角落出發
         px = (start.minX + start.maxX) * 0.5f; pz = (start.minZ + start.maxZ) * 0.5f;
@@ -190,6 +194,47 @@ public final class CityWorld {
         particles.clear();
         populate();
         updateGuide();
+    }
+
+    /** 移到指定地點（自訂起點、繼續上次）；y 不確定時給高一點，會自己落地 */
+    public void placeAt(float x, float y, float z, float camY, float camP) {
+        px = x; py = Math.max(y, map.ground(x, z)) + 0.25f; pz = z;
+        vx = vy = vz = 0f;
+        camYaw = yaw = camY;
+        camPitch = clamp(camP, -0.35f, 1.05f);
+        grounded = false;
+        onBuilding = null;
+        placeName = "";
+        populate();
+        updateGuide();
+    }
+
+    /** 存檔內容：時段、位置、視角、分數、哪些光環拿過了 */
+    public String save() {
+        StringBuilder b = new StringBuilder();
+        b.append(level).append(',').append(px).append(',').append(py).append(',').append(pz).append(',').append(camYaw).append(',').append(camPitch)
+            .append(',').append(score).append(',').append(ringsGot).append(',').append(maxSpeed).append(',').append(completed ? 1 : 0).append(',').append(placeName.replace(',', ' ')).append(',');
+        for (HoloRing r : rings) b.append(r.collected ? '1' : '0');
+        return b.toString();
+    }
+
+    /** 讀回存檔；內容壞掉或座標在地圖外時傳回 false，原本的狀態不變 */
+    public boolean restore(String s) {
+        try {
+            String[] q = s.split(",", -1);
+            float[] v = new float[6];
+            for (int i = 1; i < 6; i++) { v[i] = Float.parseFloat(q[i]); if (Float.isNaN(v[i]) || Float.isInfinite(v[i])) return false; }
+            int lv = Integer.parseInt(q[0]), sc = Integer.parseInt(q[6]), got = Integer.parseInt(q[7]);
+            float ms = Float.parseFloat(q[8]);
+            if (Math.abs(v[1]) > 6000f || Math.abs(v[3]) > 6000f || v[2] > 700f) return false;
+            loadLevel(lv);
+            placeAt(v[1], v[2], v[3], v[4], v[5]);
+            score = sc; ringsGot = got; maxSpeed = ms;
+            completed = "1".equals(q[9]);
+            for (int i = 0; i < rings.size() && i < q[11].length(); i++) rings.get(i).collected = q[11].charAt(i) == '1';
+            updateGuide();
+            return true;
+        } catch (RuntimeException e) { return false; }
     }
 
     private static final float[][] CAR_COLS = {

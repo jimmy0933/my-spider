@@ -30,6 +30,16 @@ public final class HudOverlayView extends View {
         void onPauseGame();
         void onResumeGame();
         boolean isMuted();
+        /** 標題畫面「繼續上次」下方的說明；沒有存檔時是 null */
+        String continueLabel();
+        void onContinue();
+        /** 設定：每一列是 {名稱, 目前的值} */
+        String[][] settings();
+        void changeSetting(int row, int dir);
+        /** 把現在的位置設成出發地點 */
+        void onSetStartHere();
+        /** 清除存檔與最高分 */
+        void onClearSave();
     }
 
     private final CityWorld world;
@@ -49,7 +59,7 @@ public final class HudOverlayView extends View {
     private final android.graphics.Path arrow = new android.graphics.Path();
     private String toastMsg = "";
     private long toastUntil = 0L;
-    private boolean showHelp = false;
+    private boolean showHelp = false, showSettings = false, confirmClear = false;
 
     // 介面按鈕熱區
     private final RectF[] lvCardRects = {new RectF(), new RectF(), new RectF()};
@@ -58,6 +68,9 @@ public final class HudOverlayView extends View {
     private final RectF btnPauseRect = new RectF();
     private final RectF modalBtn1 = new RectF();
     private final RectF modalBtn2 = new RectF();
+    private final RectF modalBtn3 = new RectF();
+    private final RectF btnContinueRect = new RectF();
+    private final RectF[] setPrev = {new RectF(), new RectF(), new RectF(), new RectF()}, setNext = {new RectF(), new RectF(), new RectF(), new RectF()};
 
     // 遊戲操控熱區
     private float joyCx, joyCy, joyR, joyKnobX, joyKnobY;
@@ -150,6 +163,8 @@ public final class HudOverlayView extends View {
             float cx = startX + i * (cardW + cardGap);
             lvCardRects[i].set(cx, startY, cx + cardW, startY + cardH);
         }
+        float bx = lvCardRects[2].right + 16f * dp;
+        btnContinueRect.set(Math.max(bx, w - pad - 230f * dp), h - 24f * dp - 62f * dp, w - pad, h - 24f * dp);
     }
 
     @Override
@@ -163,17 +178,16 @@ public final class HudOverlayView extends View {
         } else {
             drawPlayHud(c, w, h);
             if (mode == CityWorld.MODE_PAUSE) {
-                drawModal(c, w, h, "巡邏暫停", "休息一下，準備好再繼續！", "繼續擺盪", "切換時段");
+                drawModal(c, w, h, "巡邏暫停", "進度已經存好了，下次可以按「繼續上次」", "繼續擺盪", "回主選單", "設定");
             } else if (mode == CityWorld.MODE_END) {
                 int kmh = Math.round(world.maxSpeed * 3.6f);
                 drawModal(c, w, h, "中山區巡邏完成！",
                     "光環 " + ringsGot + " 個，總分 " + score + "，最高時速 " + kmh + " km/h！",
-                    "繼續自由擺盪", "切換時段");
+                    "繼續自由擺盪", "回主選單", null);
             }
         }
-        if (showHelp) {
-            drawHelpModal(c, w, h);
-        }
+        if (showSettings) drawSettings(c, w, h);
+        if (showHelp) drawHelpModal(c, w, h);
     }
 
     private void drawTitleScreen(Canvas c, int w, int h) {
@@ -187,6 +201,21 @@ public final class HudOverlayView extends View {
         // 右上角音效與說明按鈕
         drawIconButton(c, btnMuteRect, actions.isMuted() ? "🔇" : "🔊", actions.isMuted() ? 0.5f : 1f);
         drawIconButton(c, btnHelpRect, "?", 1f);
+        drawIconButton(c, btnPauseRect, "⚙", 1f);
+
+        String cont = actions.continueLabel();
+        if (cont != null) {
+            RectF r = btnContinueRect;
+            pFill.setColor(0xFFD91D2B);
+            c.drawRoundRect(r, 14f * dp, 14f * dp, pFill);
+            pText.setTextAlign(Paint.Align.CENTER);
+            pText.setTextSize(18f * dp);
+            pText.setColor(Color.WHITE);
+            c.drawText("▶ 繼續上次", r.centerX(), r.top + 27f * dp, pText);
+            pText.setTextSize(11.5f * dp);
+            pText.setColor(0xFFFFE4E6);
+            c.drawText(fit(cont, r.width() - 16f * dp), r.centerX(), r.bottom - 14f * dp, pText);
+        }
 
         float left = 28f * dp;
         float topCards = lvCardRects[0].top;
@@ -394,7 +423,79 @@ public final class HudOverlayView extends View {
         c.drawText(label, cx, cy + 5f * dp, pText);
     }
 
-    private void drawModal(Canvas c, int w, int h, String title, String desc, String b1, String b2) {
+    private String fit(String s, float w) {
+        if (pText.measureText(s) <= w) return s;
+        return s.substring(0, pText.breakText(s, true, w - pText.measureText("…"), null)) + "…";
+    }
+
+    private void drawSettings(Canvas c, int w, int h) {
+        pFill.setColor(0xC8060A12);
+        c.drawRect(0, 0, w, h, pFill);
+        boolean playing = world.mode != CityWorld.MODE_TITLE;
+        float cw = Math.min(w * 0.9f, 480f * dp), ch = Math.min(h - 16f * dp, 318f * dp);
+        RectF card = new RectF((w - cw) * 0.5f, (h - ch) * 0.5f, (w + cw) * 0.5f, (h + ch) * 0.5f);
+        pFill.setColor(0xF60C121E);
+        c.drawRoundRect(card, 16f * dp, 16f * dp, pFill);
+        pStroke.setColor(0x33FFFFFF);
+        pStroke.setStrokeWidth(1.2f * dp);
+        c.drawRoundRect(card, 16f * dp, 16f * dp, pStroke);
+        float l = card.left + 24f * dp, rr = card.right - 24f * dp;
+        pText.setTextAlign(Paint.Align.LEFT);
+        pText.setTextSize(21f * dp);
+        pText.setColor(Color.WHITE);
+        c.drawText("設定", l, card.top + 38f * dp, pText);
+        pText.setTextSize(11.5f * dp);
+        pText.setColor(0xFF94A3B8);
+        c.drawText("改了就會自動存起來", l + 56f * dp, card.top + 37f * dp, pText);
+
+        String[][] rows = actions.settings();
+        float top = card.top + 54f * dp, rh = (ch - 54f * dp - 70f * dp) / rows.length, bs = Math.min(38f * dp, rh - 6f * dp);
+        for (int i = 0; i < rows.length; i++) {
+            float cy = top + rh * (i + 0.5f);
+            pText.setTextAlign(Paint.Align.LEFT);
+            pText.setTextSize(15f * dp);
+            pText.setColor(0xFFE2E8F0);
+            c.drawText(rows[i][0], l, cy + 5f * dp, pText);
+            setNext[i].set(rr - bs, cy - bs * 0.5f, rr, cy + bs * 0.5f);
+            setPrev[i].set(l + 104f * dp, cy - bs * 0.5f, l + 104f * dp + bs, cy + bs * 0.5f);
+            drawIconButton(c, setPrev[i], "◀", 1f);
+            drawIconButton(c, setNext[i], "▶", 1f);
+            pText.setTextSize(15f * dp);
+            pText.setColor(0xFF7DD3FC);
+            c.drawText(fit(rows[i][1], setNext[i].left - setPrev[i].right - 16f * dp), (setPrev[i].right + setNext[i].left) * 0.5f, cy + 5f * dp, pText);
+        }
+
+        float bh = 42f * dp, by = card.bottom - 18f * dp - bh, gap = 10f * dp, third = (rr - l - gap) / 2f;
+        modalBtn2.set(l, by, l + third, by + bh);
+        modalBtn1.set(modalBtn2.right + gap, by, rr, by + bh);
+        pFill.setColor(confirmClear ? 0xFF92400E : 0x22FFFFFF);
+        c.drawRoundRect(modalBtn2, 10f * dp, 10f * dp, pFill);
+        pFill.setColor(0xFFD91D2B);
+        c.drawRoundRect(modalBtn1, 10f * dp, 10f * dp, pFill);
+        pText.setTextAlign(Paint.Align.CENTER);
+        pText.setTextSize(14.5f * dp);
+        pText.setColor(Color.WHITE);
+        c.drawText(playing ? "把這裡設成起點" : confirmClear ? "再按一次就清除" : "清除進度和最高分", modalBtn2.centerX(), modalBtn2.centerY() + 5f * dp, pText);
+        c.drawText("完成", modalBtn1.centerX(), modalBtn1.centerY() + 5f * dp, pText);
+    }
+
+    private void touchSettings(float x, float y) {
+        boolean clear = false;
+        for (int i = 0; i < setPrev.length; i++) {
+            if (setPrev[i].contains(x, y)) actions.changeSetting(i, -1);
+            else if (setNext[i].contains(x, y)) actions.changeSetting(i, 1);
+        }
+        if (modalBtn1.contains(x, y)) showSettings = false;
+        else if (modalBtn2.contains(x, y)) {
+            if (world.mode != CityWorld.MODE_TITLE) actions.onSetStartHere();
+            else if (confirmClear) actions.onClearSave();
+            else clear = true;
+        }
+        confirmClear = clear;
+        invalidate();
+    }
+
+    private void drawModal(Canvas c, int w, int h, String title, String desc, String b1, String b2, String b3) {
         pFill.setColor(0xAA060A12);
         c.drawRect(0, 0, w, h, pFill);
         float cw = Math.min(w * 0.86f, 400f * dp), ch = 200f * dp;
@@ -414,18 +515,22 @@ public final class HudOverlayView extends View {
         pText.setColor(0xFFCBD5E1);
         c.drawText(desc, card.left + 24f * dp, card.top + 82f * dp, pText);
 
-        float bw = (cw - 60f * dp) * 0.5f, bh = 44f * dp, by = card.bottom - 24f * dp - bh;
+        int nb = b3 == null ? 2 : 3;
+        float bw = (cw - 48f * dp - 12f * dp * (nb - 1)) / nb, bh = 44f * dp, by = card.bottom - 24f * dp - bh;
         modalBtn1.set(card.left + 24f * dp, by, card.left + 24f * dp + bw, by + bh);
-        modalBtn2.set(modalBtn1.right + 12f * dp, by, card.right - 24f * dp, by + bh);
+        modalBtn2.set(modalBtn1.right + 12f * dp, by, modalBtn1.right + 12f * dp + bw, by + bh);
+        if (b3 == null) modalBtn3.setEmpty(); else modalBtn3.set(modalBtn2.right + 12f * dp, by, modalBtn2.right + 12f * dp + bw, by + bh);
 
         pFill.setColor(0xFFD91D2B);
         c.drawRoundRect(modalBtn1, 10f * dp, 10f * dp, pFill);
         pFill.setColor(0x22FFFFFF);
         c.drawRoundRect(modalBtn2, 10f * dp, 10f * dp, pFill);
+        if (b3 != null) c.drawRoundRect(modalBtn3, 10f * dp, 10f * dp, pFill);
 
         pText.setTextAlign(Paint.Align.CENTER);
         pText.setTextSize(14.5f * dp);
         pText.setColor(Color.WHITE);
+        if (b3 != null) c.drawText(b3, modalBtn3.centerX(), modalBtn3.centerY() + 5f * dp, pText);
         c.drawText(b1, modalBtn1.centerX(), modalBtn1.centerY() + 5f * dp, pText);
         c.drawText(b2, modalBtn2.centerX(), modalBtn2.centerY() + 5f * dp, pText);
     }
@@ -433,7 +538,7 @@ public final class HudOverlayView extends View {
     private void drawHelpModal(Canvas c, int w, int h) {
         pFill.setColor(0xBB060A12);
         c.drawRect(0, 0, w, h, pFill);
-        float cw = Math.min(w * 0.88f, 440f * dp), ch = 278f * dp;
+        float cw = Math.min(w * 0.88f, 440f * dp), ch = 292f * dp;
         RectF card = new RectF((w - cw) * 0.5f, (h - ch) * 0.5f, (w + cw) * 0.5f, (h + ch) * 0.5f);
         pFill.setColor(0xF40C121E);
         c.drawRoundRect(card, 16f * dp, 16f * dp, pFill);
@@ -451,12 +556,14 @@ public final class HudOverlayView extends View {
             "• 飛躍：屋頂出現藍色菱形時，按「飛躍」直接飛過去。",
             "• 爬牆：貼近大樓，把搖桿往前推就能往上跑。",
             "• 找光環：跟著畫面上方的箭頭走，收集 8 個就過關。",
-            "地圖 © OpenStreetMap contributors、Overture Maps；空拍影像：內政部國土測繪中心（連網時顯示）"
+            "地圖 © OpenStreetMap contributors、Overture Maps；空拍影像：內政部國土測繪中心（連網時顯示）",
+            "街景照片：Supanut Arunoprayote（CC BY 4.0，已裁切）等，Wikimedia Commons；行人：Microsoft Rocketbox"
         };
         pText.setTextSize(13f * dp);
         pText.setColor(0xFFE2E8F0);
         for (int i = 0; i < lines.length; i++) {
-            c.drawText(lines[i], card.left + 24f * dp, card.top + 78f * dp + i * 27f * dp, pText);
+            pText.setTextSize(i < 4 ? 13f * dp : 10f * dp);
+            c.drawText(lines[i], card.left + 24f * dp, card.top + 78f * dp + i * 25f * dp, pText);
         }
 
         float bh = 42f * dp;
@@ -484,9 +591,16 @@ public final class HudOverlayView extends View {
             return true;
         }
 
+        if (showSettings) {
+            if (action == MotionEvent.ACTION_DOWN) touchSettings(x, y);
+            return true;
+        }
+
         int mode = world.mode;
         if (mode == CityWorld.MODE_TITLE) {
             if (action == MotionEvent.ACTION_DOWN) {
+                if (btnPauseRect.contains(x, y)) { showSettings = true; confirmClear = false; invalidate(); return true; }
+                if (btnContinueRect.contains(x, y) && actions.continueLabel() != null) { actions.onContinue(); invalidate(); return true; }
                 if (btnMuteRect.contains(x, y)) { actions.onToggleMute(); invalidate(); return true; }
                 if (btnHelpRect.contains(x, y)) { showHelp = true; invalidate(); return true; }
                 for (int i = 0; i < 3; i++) {
@@ -504,6 +618,7 @@ public final class HudOverlayView extends View {
             if (action == MotionEvent.ACTION_DOWN) {
                 if (modalBtn1.contains(x, y)) { actions.onResumeGame(); invalidate(); }
                 else if (modalBtn2.contains(x, y)) { actions.onGoHome(); invalidate(); }
+                else if (modalBtn3.contains(x, y)) { showSettings = true; confirmClear = false; invalidate(); }
             }
             return true;
         }
