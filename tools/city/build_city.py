@@ -98,7 +98,9 @@ for w, (n, t) in ways.items():
     if t.get('oneway') == '-1': q = q[::-1]; one = True
     if c == 'residential' and not t.get('lanes') and not one: ln = 2
     roads.append(dict(id=w, n=q, c=c, w=max(3.6 if c == 'service' else 5.0, ln * WID[c] + (1.2 if c in ('primary', 'secondary') else 0.4)),
-                      ln=ln, one=one, br=bool(t.get('bridge')) and c in HW, name=t.get('name', '')))
+                      ln=ln, tg=int(num(t.get('lanes'))), one=one, br=bool(t.get('bridge')) and c in HW, name=t.get('name', '')))
+import shapely
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'widths.py')).read())
 DECK, DECKR = 8.4, 12.5
 touch = {}
 for r in roads:
@@ -350,6 +352,10 @@ from shapely import clip_by_rect, set_precision
 def hilly(x0, z0, x1, z1):
     i0, i1, j0, j1 = int((x0 - GX0) // GS), int((x1 - GX0) // GS) + 1, int((z0 - GZ0) // GS), int((z1 - GZ0) // GS) + 1
     return TER[max(0, j0):j1 + 1, max(0, i0):i1 + 1].max(initial=0) > 0
+_clip = clip_by_rect
+def clip_by_rect(g, *e):      # 偶爾有退化的細碎多邊形讓快速裁切失敗，改用一般交集
+    try: return _clip(g, *e)
+    except Exception: return g.buffer(0).intersection(box(*e))
 def chunked(mat, geom, y, col, vary=0):
     """鋪地面：精細區塊切 240 公尺（山坡再切 30 公尺貼合地形），遠景版用簡化的輪廓。"""
     for ti, tj, tb, det in TILES_:
@@ -432,8 +438,11 @@ for r in near_:
             if r['c'] == 'residential':
                 if k % 2 == 0: strip(a, b, .13, .035, YEL)
             else:
-                for o in (-.14, .14): strip(*offs(a, b, o), .11, .035, YEL)
-        lanes = max(1, round((r['w'] - .8) / 3.2))
+                if r['ln'] == 2:
+                    if k % 2 == 0: strip(a, b, .13, .035, YEL)
+                else:
+                    for o in (-.14, .14): strip(*offs(a, b, o), .11, .035, YEL)
+        lanes = r['ln']
         if r['c'] != 'residential':
             for l in range(1, lanes):
                 o = (l / lanes - .5) * (r['w'] - .8)
@@ -666,7 +675,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'signs.py')).
 
 # 路燈與行道樹（大馬路兩側）
 def along(r, step, o):
-    D = densify(r['p'], r['y'], 2.0); s = 0
+    D = densify(r['p'], r['y'], min(2.0, step * .5)); s = 0
     for a, b in zip(D, D[1:]):
         s += math.dist(a[:2], b[:2])
         if s >= step: s = 0; yield (*offs(a[:2], b[:2], o)[0], math.atan2(-(b[1] - a[1]), b[0] - a[0]))
@@ -684,6 +693,7 @@ for r in [r for r in big if areaP.intersects(LineString(r['p']))]:
     for e in (1.0, 1.9):
         for o in (r['w'] / 2 + e, -r['w'] / 2 - e):
             for x, z, a in along(r, 3, o):
+                if r['name'].endswith('街') and hsh('ts', round(x / 9), round(z / 9)) < .6: continue
                 if spot(x, z, 7): trees.append((x, z, (.8 if free(x, z, 2.6) else .62) + hsh('t', round(x), round(z)) * .35))      # 靠牆的樹種小一點，樹冠才不會插進房子
 for geo, den in ((parks.intersection(area), 170), (wood.intersection(area), 170)):
     for g in getattr(geo, 'geoms', [geo]):
@@ -698,19 +708,41 @@ for x, z, a in lamps:
     v = M(VCOL, x, z, True); v.cyl(x, 0, z, .11, 8.2, lin('#6d7a78', .3), 6, .07, False); dx, dz = math.cos(a + math.pi / 2), -math.sin(a + math.pi / 2)
     v.box(x + dx * 1.0, 8.2, z + dz * 1.0, .1, .1, 2.2, lin('#6d7a78', .3), a); v.box(x + dx * 2.0, 8.12, z + dz * 2.0, .32, .1, .8, lin('#fff0c8', GLOW), a)
 
+SCT = {}
 # 機車：路邊停車，加上一台給遊戲移動用的原型
 def scooter(v, x, z, a, col, rider=False):
+    if not rider and not (x == 0 and z == 0):
+        if col not in SCT: SCT[col] = Mesh(); scooter(SCT[col], 0, 0, 0, col)
+        v.append(SCT[col], x, 0, z, a); return
     c_, s_ = math.cos(a), math.sin(a); K = lin('#1c1d20', .3)
-    if not rider:
-        def ex(P, w, c, sd=0):    # 側面多邊形往左右各拉 w/2
-            n = len(P); W_ = lambda p, q: (x + p[0] * c_ + q * s_, y_ + p[1], z - p[0] * s_ + q * c_); y_ = 0
-            for q, t in ((w / 2, 1), (-w / 2, -1)):
-                R = [W_(p, sd + q) for p in (P if t > 0 else P[::-1])]; v.poly(R, [(0, 0)] * n, (s_ * t, 0, c_ * t), c, [k_ for j in range(1, n - 1) for k_ in (0, j, j + 1)], (c_, 0, -s_))
-            for p, q in zip(P, P[1:] + P[:1]):
-                nx_, ny_ = q[1] - p[1], p[0] - q[0]; v.quad([W_(p, sd + w / 2), W_(p, sd - w / 2), W_(q, sd - w / 2), W_(q, sd + w / 2)], [(0, 0)] * 4, (nx_ * c_, ny_, -nx_ * s_), c)
-        for f in (-.62, .62): ex([(f + .25 * math.cos(t), .25 + .25 * math.sin(t)) for t in [k_ * math.pi / 3 for k_ in range(6)]], .1, K)
-        ex([(-.92, .52), (-.5, .34), (-.16, .3), (-.1, .66), (-.86, .72)], .3, col); ex([(.38, .3), (.56, .3), (.62, .62), (.5, 1.0), (.4, 1.0)], .34, col); B0 = [(-.2, .26), (.44, .26), (.44, .34), (-.2, .34)]; ex(B0, .3, K)
-        ex([(-.84, .72), (-.06, .68), (-.12, .8), (-.84, .84)], .26, K); ex([(.4, .98), (.48, 1.0), (.38, 1.06)], .62, K); ex([(.5, .8), (.64, .76), (.56, .9)], .2, lin('#f4f1e2', .5)); ex([(-.95, .56), (-.85, .56), (-.88, .7)], .18, lin('#b01c18', .5)); return
+    if not rider:      # 台灣常見的 125 速克達；座標 (前後, 高, 側)
+        T_ = lambda p, q, w: (x + p * c_ + w * s_, q, z - p * s_ + w * c_); D_ = lambda p, q, w: (p * c_ + w * s_, q, -p * s_ + w * c_); U4 = [(0, 0)] * 4
+        def loft(S, c, side=0.0, cx=(.55, 1, .72), caps=(1, 1)):      # S = [(前後, 底高, 頂高, 半寬)]，截面是六角形
+            R = [[(f, y0, side + w * cx[0]), (f, y0 + (y1 - y0) * .5, side + w * cx[1]), (f, y1, side + w * cx[2]), (f, y1, side - w * cx[2]), (f, y0 + (y1 - y0) * .5, side - w * cx[1]), (f, y0, side - w * cx[0])] for f, y0, y1, w in S]
+            b0 = v.n
+            for f, y0, y1, w in S:      # 共用頂點、圓滑法線，省資料也比較不像積木
+                for dy, dw, q in ((-.7, .5, (y0, w * cx[0])), (.1, 1, ((y0 + y1) / 2, w * cx[1])), (.9, .5, (y1, w * cx[2])), (.9, -.5, (y1, -w * cx[2])), (.1, -1, ((y0 + y1) / 2, -w * cx[1])), (-.7, -.5, (y0, -w * cx[0]))):
+                    e_ = .8 * ((f - S[0][0]) / (S[-1][0] - S[0][0]) * 2 - 1); v.poly([T_(f, q[0], side + q[1])], [(0, 0)], D_(e_, dy, dw), c, [], D_(0, .1, 1) if abs(dy) > .5 else D_(1, 0, 0))
+            for h in range(len(S) - 1):
+                for i in range(6): a0, a1 = b0 + h * 6 + i, b0 + h * 6 + (i + 1) % 6; v.i += [a0, a0 + 6, a1, a1, a0 + 6, a1 + 6]
+            for A, sg, on in ((R[0], -1, caps[0]), (R[-1], 1, caps[1])):
+                if on: A = A if sg > 0 else A[::-1]; v.poly([T_(*q) for q in A], [(0, 0)] * 6, D_(sg, .1, 0), c, [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5], D_(0, 0, 1))
+        def wheel(f, r, w, c, n=8):
+            P = [(f + r * math.cos(t), .255 + r * math.sin(t)) for t in [k_ * 2 * math.pi / n for k_ in range(n)]]
+            for t in (1, -1): v.poly([T_(*p, w * t) for p in (P if t > 0 else P[::-1])], [(0, 0)] * n, D_(0, 0, t), c, [k_ for i in range(1, n - 1) for k_ in (0, i, i + 1)], D_(1, 0, 0))
+            if c is K:
+                for p, q in zip(P, P[1:] + P[:1]): v.quad([T_(*p, -w), T_(*p, w), T_(*q, w), T_(*q, -w)], U4, D_((p[0] + q[0]) / 2 - f, (p[1] + q[1]) / 2 - .255, 0), c)
+        SV, DK = lin('#9ea2a5', .6), lin('#2a2b2e', .25); dark = mul(col, .55)
+        for f in (-.6, .64): wheel(f, .255, .055, K); wheel(f, .14, .062, SV, 6)
+        loft([(-.92, .6, .72, .07), (-.72, .46, .76, .14), (-.35, .34, .74, .165), (-.1, .28, .68, .15)], col, caps=(0, 1))                 # 後車殼
+        loft([(-.9, .74, .8, .09), (-.6, .74, .84, .145), (-.3, .71, .79, .15), (-.02, .67, .75, .1)], DK, caps=(1, 0))                     # 座墊
+        loft([(-.14, .24, .33, .15), (.4, .24, .33, .15)], DK, 0, (.9, 1, 1), (0, 0))                                         # 腳踏板
+        loft([(.34, .3, .34, .17), (.44, .32, .98, .2), (.53, .4, .95, .17), (.6, .52, .8, .09)], col, caps=(0, 1))                       # 前面板
+        loft([(.42, .46, .52, .05), (.62, .5, .55, .08), (.86, .38, .44, .05)], dark, caps=(0, 0))                                          # 前土除
+        loft([(.3, .96, 1.04, .09), (.42, .96, 1.07, .15), (.52, .93, 1.0, .07)], col, caps=(1, 0)); loft([(.33, 1.0, 1.04, .34), (.38, 1.0, 1.04, .34)], K, 0, (1, 1, 1), (0, 0))      # 龍頭與把手
+        loft([(.52, .86, .96, .08), (.585, .87, .94, .05)], lin('#f0f1ec', .6), 0, (1, 1, 1), (0, 1)); loft([(-.96, .62, .7, .08), (-.9, .61, .72, .1)], lin('#a81a16', .5), 0, (1, 1, 1), (1, 0))
+        for sd in (-1, 1): loft([(.33, 1.18, 1.27, .055), (.36, 1.18, 1.27, .055)], K, .3 * sd, caps=(1, 0)); loft([(.34, 1.03, 1.2, .01), (.355, 1.03, 1.2, .01)], K, .28 * sd, (1, 1, 1), (0, 0))      # 後照鏡
+        loft([(-.95, .3, .41, .055), (-.5, .24, .34, .045)], SV, -.16); loft([(-.97, .4, .56, .1), (-.955, .4, .56, .1)], lin('#eceeea', .2), 0, (1, 1, 1)); return
     scooter(v, x, z, a, col)
     def cap(p, q, r0, r1, c, n=8, kx=1.0):      # 兩點之間的圓滑肢體；座標 (前, 高, 側)
         p, q = np.array(p, float), np.array(q, float); w = q - p; L = np.linalg.norm(w); w /= L; u = np.cross(w, (0, 0, 1) if abs(w[2]) < .9 else (0, 1, 0)); u /= np.linalg.norm(u); k = np.cross(w, u)
@@ -730,22 +762,24 @@ def scooter(v, x, z, a, col, rider=False):
         cap((-.3, .88, .1 * sd), (.14, .84, .15 * sd), .105, .08, PT_); cap((.14, .84, .15 * sd), (.2, .42, .13 * sd), .078, .055, PT_); cap((.18, .38, .13 * sd), (.34, .37, .13 * sd), .05, .045, K, 6)
         cap((-.2, 1.34, .2 * sd), (.06, 1.1, .27 * sd), .075, .06, JK, 6); cap((.06, 1.1, .27 * sd), (.38, 1.08, .25 * sd), .055, .045, JK, 6); cap((.38, 1.08, .25 * sd), (.44, 1.08, .25 * sd), .045, .04, K, 6)
     cap((-.16, 1.58, 0), (-.16, 1.66, 0), .145, .13, HM, 10); cap((-.1, 1.56, 0), (-.06, 1.57, 0), .11, .1, lin('#15181c', .5), 8)
-SC = [lin(c, .5) for c in ('#e8e8e6', '#2b2d31', '#b8322c', '#2f5f96', '#5f8f7a', '#d8b23c', '#8d9196')]
+SC = [lin(c, .6) for c in ('#e9e9e7', '#e4e4e2', '#dcdddb', '#232427', '#1b1c1e', '#2b2c30', '#33353a', '#55585c', '#85898d', '#a9adb0', '#22324d', '#6e1e1d', '#8fb0ab', '#cfc4ab', '#3a3d41', '#ececea')]
 parked = 0
 for r in near_:
     if r['c'] not in ('residential', 'tertiary', 'secondary') or hilly(*LineString(r['p']).buffer(1).bounds): continue
     for sd in (-1, 1):
         o = sd * (r['w'] / 2 + (1.3 if r['c'] != 'residential' else -.9)); k = 0
-        for x, z, a in along(r, 1.0, o):
-            k += 1
-            if hsh('pk', r['id'], sd, k // 9) > (.14 if r['c'] != 'residential' else .15) or k % 9 > 6 or not inside(x, z, -5) or jd(x, z) < r['w'] * .5 + 7 or not free(x, z, 1.0): continue
-            scooter(M(VCOL, x, z, True), x, z, a + math.pi / 2 * sd + .12, SC[int(hsh('pc', round(x, 1), round(z, 1)) * 7)]); parked += 1
+        for x, z, a in along(r, .78, o):
+            k += 1; g_ = k // 13
+            if hsh('pk', r['id'], sd, g_) > (.062 if r['c'] != 'residential' else .05) or k % 13 > 10 or not inside(x, z, -5) or jd(x, z) < r['w'] * .5 + 7 or not free(x, z, 1.0): continue
+            t_ = a + math.pi / 2 * sd + .12; f_ = (math.cos(t_), -math.sin(t_)); l_ = (x + math.cos(a) * .39, z - math.sin(a) * .39); strip((l_[0] - f_[0], l_[1] - f_[1]), (l_[0] + f_[0], l_[1] + f_[1]), .07, .036 if r['c'] == 'residential' else .05, WHITE)
+            if hsh('pe', round(x, 1), round(z, 1)) < .12: continue      # 偶爾空一格
+            j_ = hsh('pj', round(x, 1), round(z, 1)) - .5; scooter(M(VCOL, x, z, True), x + f_[0] * j_ * .24, z + f_[1] * j_ * .24, t_ + j_ * .2, SC[int(hsh('pc', round(x, 1), round(z, 1)) * len(SC))]); parked += 1
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'streets.py')).read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'landmarks_street.py')).read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'life.py')).read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'paint.py')).read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'special.py')).read())
-proto = Mesh(); scooter(proto, 0, 0, -math.pi / 2, lin('#e8e8e6', .5), True)
+proto = Mesh(); scooter(proto, 0, 0, -math.pi / 2, lin('#e8e8e6', .5), True); log('機車', parked, '每台頂點', SCT[SC[0]].n)
 
 # 廟宇：橘瓦燕尾屋頂
 def temple(p, name):

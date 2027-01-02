@@ -29,17 +29,27 @@ def car(v, x, z, a, col, k):     # k：0 轎車 1 休旅 2 廂型車；車頭朝
         q = sorted((s * .45, s * .76)); face(L + .07, 1, *q, .54, .68, LMP); face(-L - .07, -1, *q, .62, .8, TLP)
     face(L + .06, 1, -.2, .2, .4, .5, PLT); face(-L - .07, -1, -.2, .2, .5, .6, PLT)
 npark = 0; PARKED = []; CGRID = {}; PERT = {}
-def park(x, z, a, always=False):
+def park(x, z, a, always=False, bay=False):
     global npark
     if not inside(x, z) or hilly(x - 4, z - 4, x + 4, z + 4): return
     g = (int(x // 6), int(z // 6))
     if any(math.dist((x, z), q) < 2.3 for i in (-1, 0, 1) for j in (-1, 0, 1) for q in CGRID.get((g[0] + i, g[1] + j), ())): return
     dx, dz = math.cos(a), -math.sin(a)
-    if not all(free(x + dx * o, z + dz * o, .95) for o in (-1.5, 1.5)) or waterP.contains(Point(x, z)) or deckP.contains(Point(x, z)) or any(roadP.contains(Point(x + dx * o, z + dz * o)) for o in (-2, 0, 2)): return      # 不可以停在馬路上
-    if not always and any(abs(x - p) < 2.4 and abs(z - q) < 2.4 for i in (-1, 0, 1) for j in (-1, 0, 1) for p, q in taken.get((int(x // 10) + i, int(z // 10) + j), ())): return
+    if not all(free(x + dx * o, z + dz * o, .95) for o in (-1.5, 1.5)) or waterP.contains(Point(x, z)) or deckP.contains(Point(x, z)) or not bay and any(roadP.contains(Point(x + dx * o, z + dz * o)) for o in (-2, 0, 2)): return      # 不可以停在馬路上
+    if not always and not bay and any(abs(x - p) < 2.4 and abs(z - q) < 2.4 for i in (-1, 0, 1) for j in (-1, 0, 1) for p, q in taken.get((int(x // 10) + i, int(z // 10) + j), ())): return
     tk = (x // 240, z // 240); PERT[tk] = PERT.get(tk, 0) + 1
-    if PERT[tk] > 75: return        # 每 240 公尺見方最多 75 台，手機才跑得動
+    if PERT[tk] > (95 if bay else 75): return        # 每 240 公尺見方最多 75 台，手機才跑得動
     CGRID.setdefault(g, []).append((x, z)); u = hsh('ck', round(x, 1), round(z, 1)); car(M(VCOL, x, z, True), x, z, a + (math.pi if hsh('cd', round(x), round(z)) < .5 and always else 0), CARC[int(hsh('cc', round(x, 1), round(z, 1)) * len(CARC))], 0 if u < .55 else 1 if u < .88 else 2); npark += 1; PARKED.append((round(x), round(z)))
+BSTOP = STRtree([Point(nodes[n]) for n, t in ntags.items() if t.get('highway') == 'bus_stop' and n in nodes])
+for r in near_:      # 中型街道的路邊停車格（白線），七成有車
+    if not r.get('bay'): continue
+    for s in (-1, 1):
+        for k, (x, z, a) in enumerate(along(r, 5.8, s * (r['w'] / 2 - 1.05))):
+            if hsh('by', r['id'], s, k // 6) > .62 or k % 6 == 5 or not inside(x, z, -5) or jd(x, z) < r['w'] * .5 + 13 or len(BSTOP.query(Point(x, z).buffer(14), predicate='intersects')): continue
+            d = (math.cos(a), -math.sin(a)); n_ = (-d[1] * s, d[0] * s)
+            for e in (-2.9, 2.9): strip((x + d[0] * e - n_[0], z + d[1] * e - n_[1]), (x + d[0] * e + n_[0], z + d[1] * e + n_[1]), .1, .037, WHITE)
+            strip((x - d[0] * 2.9 - n_[0], z - d[1] * 2.9 - n_[1]), (x + d[0] * 2.9 - n_[0], z + d[1] * 2.9 - n_[1]), .1, .037, WHITE)
+            if hsh('bz', round(x, 1), round(z, 1)) < .72: park(x, z, a + (0 if s > 0 else math.pi), bay=True)
 for r in near_:
     if r['c'] not in ('residential', 'unclassified', 'living_street', 'service'): continue
     for s in (-1, 1):

@@ -40,7 +40,7 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 
 `veil.bin` 是空拍影像被打馬賽克（機場、管制區）的範圍，用 `python3 tools/city/veil.py app/src/main/assets/city/veil.bin` 產生；只有 0/1 格子，不含影像。
 `matc` 版本要跟 Filament 一樣是 1.70.0。
-地圖沒畫到的房子，先用建照套繪圖補（`tools/city/infill.py`），再補上對照空拍找到、地圖卻沒有的屋頂；樓高依隔壁推估，不是實際測繪。`land.json` 是比對結果（方正的房屋輪廓與綠地輪廓，不含影像）。`arcade.py` 做騎樓，`paint.py` 做路面文字與空地圍籬。`landmarks_street.py` 依 OpenStreetMap 的真實位置放 YouBike 站與捷運出入口，並放店門口立牌。`special.py` 是手工加細節的地點。招牌用到思源黑體／宋體、全字庫正楷體與 justfont 粉圓，建城市時以環境變數 `HUNINN=<粉圓字型路徑>` 指定粉圓。
+地圖沒畫到的房子，先用建照套繪圖補（`tools/city/infill.py`），再補上對照空拍找到、地圖卻沒有的屋頂；樓高依隔壁推估，不是實際測繪。`land.json` 是比對結果（方正的房屋輪廓與綠地輪廓，不含影像）。`arcade.py` 做騎樓，`paint.py` 做路面文字與空地圍籬。`landmarks_street.py` 依 OpenStreetMap 的真實位置放 YouBike 站與捷運出入口，並放店門口立牌。`widths.py` 依兩側建築的實際距離推算每段路寬（地圖上的車道數常標錯），`special.py` 是手工加細節的地點。招牌用到思源黑體／宋體、全字庫正楷體與 justfont 粉圓，建城市時以環境變數 `HUNINN=<粉圓字型路徑>` 指定粉圓。
 
 沒有高度資料的建築用樓層數或類型估算；外牆照片取自台北街頭的真實大樓與公寓，但不是每一棟自己的照片；店家位置以地圖資料為準，可能缺漏或過時。
 
@@ -87,4 +87,4 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 ## 發佈新版
 
 1. 先確認 repo 已設定 4 個簽章 secrets（缺少時 workflow 會停下並提醒）。
-2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.8.0`）；只會保留最新的 release。
+2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.9.0`）；只會保留最新的 release。

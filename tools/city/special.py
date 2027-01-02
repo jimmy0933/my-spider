@@ -37,8 +37,9 @@ for t in (1.5, 2.2, 3.0):      # 門口立一隻，放在離牆最近又不擋�
     X, Z = mx + r[0] * W_ * .3 + ox * t, mz + r[1] * W_ * .3 + oz * t
     if free(X, Z, .5) and not roadP.contains(Point(X, Z)): kiwi(v, X, .05, Z, 1.3, ky + 1.0); taken.setdefault((int(X // 10), int(Z // 10)), []).append((X, Z)) if 'taken' in globals() else None; break
 SB, SW = front('時春詠園', (-1, 0)); _, a, c, (ox, oz), L, *_r = SW; r = ((a[0] - c[0]) / L, (a[1] - c[1]) / L); mx, mz = (a[0] + c[0]) / 2, (a[1] + c[1]) / 2; e0 = SB['e']; yw = math.atan2(-r[1], r[0]); w_ = min(6.0, L * .6)
-v = M(VCOL, mx, mz); v.box(mx + ox * .75, 3.3 + e0, mz + oz * .75, w_ + .8, .3, 1.5, lin('#4a3a30', .3), yw); v.box(mx + ox * .2, 4.15 + e0, mz + oz * .2, w_ + .4, 1.4, .4, lin('#3b2f2a', .4), yw)      # 大門雨遮與石材門楣
-sign(mx + ox * .42, 4.15 + e0, mz + oz * .42, r, (ox, oz), w_, 1.15, '時春詠園', '#d9b566', 6, 'cut', f=4); n_ = min(1.7, L * .8 / 4); sign(mx + ox * .1, SB['h'] - 1.6 + e0, mz + oz * .1, r, (ox, oz), n_ * 4.1, n_, '時春詠園', '#d9b566', 6, 'cut', f=4)
+v = M(VCOL, mx, mz); v.box(mx + ox * .75, 3.3 + e0, mz + oz * .75, w_ + .8, .3, 1.5, lin('#4a3a30', .3), yw)      # 大門雨遮
+dx_ = r[0] * (w_ / 2 + 1.1), r[1] * (w_ / 2 + 1.1); X, Z = mx + dx_[0], mz + dx_[1]; v.box(X + ox * .2, 6.6 + e0, Z + oz * .2, 1.35, 4.7, .4, lin('#3b2f2a', .4), yw)      # 大門旁的直式石材招牌
+sign(X + ox * .42, 6.6 + e0, Z + oz * .42, r, (ox, oz), 1.05, 4.4, '時春詠園', '#d9b566', 6, 'cutv', f=4); u_ = L / 2 - 1.5; sign(mx + r[0] * u_ + ox * .12, SB['h'] + e0 - 4.9, mz + r[1] * u_ + oz * .12, r, (ox, oz), 1.8, 7.6, '時春詠園', '#d9b566', 6, 'cutv', f=4)
 log('指定地點', KB['name'], round(KB['h']), [round(q) for q in (*KW[1], *KW[2])], 'arc' in KB, SB['name'], round(SB['h']), [round(q) for q in (*SW[1], *SW[2])], 'arc' in SB)
 for w, half in ((KW, 11), (SW, 9)):      # 門前的行道樹會擋住招牌，移開
     _, a, c, o, L = w; q_ = min(.5, 13.5 / L) if w is KW else .5; X, Z = a[0] + (c[0] - a[0]) * q_, a[1] + (c[1] - a[1]) * q_; u = ((c[0] - a[0]) / L, (c[1] - a[1]) / L); n_ = len(trees)

@@ -9,7 +9,7 @@ fragment {
     highp float tb = 3.0 / dn, tf = d.y < -0.001 ? h / -d.y : 1000.0, tc = d.y > 0.001 ? max(0.0, 3.05 - h) / d.y : 1000.0;
     highp vec2 b = vec2((x + dx * tb) * 0.25, 1.0 - (h + d.y * tb) / 3.05);
     highp vec2 gx = clamp(dFdx(b), -0.2, 0.2) * vec2(0.25, 0.25), gy = clamp(dFdy(b), -0.2, 0.2) * vec2(0.25, 0.25);
-    float seed = floor(c.a * 255.0), id = floor(h21(vec2(floor(b.x) + 3.0, seed * 1.7 + 5.0)) * 15.999);
+    float seed = floor(c.a * 255.0 + 0.5), id = floor(h21(vec2(floor(b.x) + 3.0, seed * 1.7 + 5.0)) * 15.999);
     highp vec2 f = (vec2(mod(id, 4.0), floor(id * 0.25)) + clamp(vec2(fract(b.x), b.y), 0.004, 0.996)) * vec2(0.25, 0.25);
     vec4 shop = textureGrad(materialParams_frontMap, f, gx, gy);
     highp float tt = min(tb, min(tf, tc)); highp float hx = x + dx * tt; float deep = clamp(dn * tt / 3.0, 0.0, 1.0);
@@ -32,7 +32,7 @@ fragment {
       float in2 = smoothstep(0.15, 0.55, deep.a), side = smoothstep(0.1, 0.45, g) * (1.0 - in2);
       t.rgb = mix(mix(t.rgb, deep.rgb * 0.88, smoothstep(0.1, 0.45, g)), deep.rgb * (d.y > 0.0 ? 0.38 : 0.52), side); g *= mix(1.0, 0.1, side);
     }
-    highp vec2 cell = floor(uv * materialParams.cells.xy) + floor(c.a * 255.0) * 7.0; float a = h21(cell), b = h21(cell + 19.7);
+    highp vec2 cell = floor(uv * materialParams.cells.xy) + floor(c.a * 255.0 + 0.5) * 7.0; float a = h21(cell), b = h21(cell + 19.7);
     float lit = step(1.0 - materialParams.litRatio, a); vec2 f = fract(uv * materialParams.cells.xy); float photo = materialParams.cells.z;
     // 近看補上磁磚與水泥的顆粒，遠看有雨水痕與深淺不均，牆腳較髒
     highp vec3 wp = getUserWorldPosition(); highp vec3 wn = getWorldGeometricNormalVector(); highp vec2 wq = vec2(wp.x * wn.z - wp.z * wn.x, wp.y); float dist = length(getWorldPosition() - getWorldCameraPosition());

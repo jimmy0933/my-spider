@@ -259,7 +259,7 @@ public final class CityWorld {
             r.pulse = rnd.nextFloat() * T2;
             rings.add(r);
         }
-        for (int i = 0; i < 90; i++) {
+        for (int i = 0; i < 110; i++) {
             Car c = new Car();
             c.type = CAR_MIX[i % CAR_MIX.length];
             float[] col = CAR_COLS[rnd.nextInt(CAR_COLS.length)];
@@ -308,7 +308,8 @@ public final class CityWorld {
     private void pickLane(Car c) {
         CityMap.Edge e = map.edges[c.edge >> 1];
         float half = e.oneway ? e.width : e.width * 0.5f;
-        int lanes = Math.max(1, Math.round((half - 0.4f) / 3.2f));
+        int lanes = !e.oneway && e.width < 19f ? (e.width >= 12.6f ? 2 : 1) : Math.max(1, Math.round((half - 0.4f) / 3.2f));
+        if (!e.oneway && lanes == 1 && half >= 4.7f) { c.lane = c.type == VEH_SCOOTER ? 2.55f : 1.75f; return; }   // 外側是路邊停車格
         int l = c.type == VEH_BUS || c.type == VEH_SCOOTER ? lanes - 1 : rnd.nextInt(lanes);   // 公車與機車靠右
         c.lane = (e.oneway ? -e.width * 0.5f : 0f) + half * (l + 0.5f) / lanes + (c.type == VEH_SCOOTER ? Math.min(1.0f, half / lanes * 0.3f) : 0f);
     }

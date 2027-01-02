@@ -123,6 +123,11 @@ def sign(x, y, z, r, n, w, h, text, bg, tc, mode, depth=.16, f=1, bands=(), sub=
     if mode == 'cut':
         for d, c in ((0, lin('#1d1f22', 1)), (.06, lin('#1d1f22', 1)), (.12, lin(bg, 1))): row(text, -w / 2, -h / 2, w / 2, h / 2, f, d, c, 1.0)
         return
+    if mode == 'cutv':      # 直式立體字：由上往下
+        st = h / len(text)
+        for i, ch in enumerate(text):
+            for d, c in ((0, lin('#1d1f22', 1)), (.06, lin('#1d1f22', 1)), (.12, lin(bg, 1))): row(ch, -w / 2, h / 2 - st * (i + 1), w / 2, h / 2 - st * i, f, d, c, 1.0)
+        return
     X, Y = w / 2, h / 2; quad(-X, -Y, X, Y, 0, (*E0, *E0)); ink = INK[tc]
     for b0, b1, col in bands:
         if mode == 'h': fill(-X, -Y + h * b0, X, -Y + h * b1, .025, col)
@@ -143,8 +148,8 @@ def sign(x, y, z, r, n, w, h, text, bg, tc, mode, depth=.16, f=1, bands=(), sub=
     elif look == 4:
         for q in (-Y + .05, Y - .085): fill(-X, q, X, q + .035, .025, ink)
     if mode == 'v':
-        t = text.replace(' ', ''); st = (y1 - y0) / len(t); g = min(w * .86, st * .98)
-        for i, ch in enumerate(t): cy = y1 - st * (i + .5); ad = G(ch, f)[1] * g; quad(-ad / 2, cy - g / 2, ad / 2, cy + g / 2, .05, uv(ch, f))
+        t = text.replace(' ', ''); nc = 2 if len(t) > 8 else 1; m_ = math.ceil(len(t) / nc); st = (y1 - y0) / m_; g = min(w * .86 / nc, st * .98)      # 店名太長就分兩行，右邊先讀
+        for i, ch in enumerate(t): cx_ = 0 if nc == 1 else w * (.225 if i < m_ else -.225); cy = y1 - st * (i % m_ + .5); ad = G(ch, f)[1] * g; quad(cx_ - ad / 2, cy - g / 2, cx_ + ad / 2, cy + g / 2, .05, uv(ch, f))
     elif mode == 'rot':
         L, H = y1 - y0, w; tot = sum(G(ch, f)[1] for ch in text); g = min(H * .78, L / tot * 1.45); k = min(1.0, L / (tot * g)); p = -tot * g * k / 2
         for ch in text:
@@ -179,11 +184,11 @@ for sc, n, cat, fl, road, x, z, sub in pois:
             if o and o[0][0] * L < 16:
                 q = o[0][1]; S_[q] = 1; f = (q + .5) / m_; w_ = min(L / m_ - .25, 5.2); X, Z = c[0] + r[0] * L * f, c[1] + r[1] * L * f
                 sign(X + ox * .36, 3.52 + e0, Z + oz * .36, r, (ox, oz), w_, 1.06, ttl, bg, tc, 'h', f=fo, bands=bd, sub=sub if hsh('sub', n) < .75 else '', look=lk); backing(X + ox * .14, 3.52 + e0, Z + oz * .14, r, w_ + .04, 1.1, .28, '#3c3e42'); cntH += 1; done = True
-        if (not done or ck or hsh('vv', n, round(x)) < .5) and h > 7.5 and L > 2.2 and dist > .9:
+        if (not done or ck or hsh('vv', n, round(x)) < .72) and h > 7.5 and L > 2.2 and dist > .9:
             m_ = max(1, int(L / 3.3)); S_ = vslot.setdefault(k, {}); o = sorted((abs(q / m_ - f0), q) for q in range(m_ + 1) if S_.get(q, 4.35) + 2.2 < min(h - .4, 15))
             if o and o[0][0] * L < 14:
                 q = o[0][1]; f = min(.97, max(.03, q / m_)); y0 = S_.get(q, 4.35); cj = CJK.search(n); ln = len(n.replace(' ', '')) if cj else sum(G(ch)[1] for ch in n)
-                H_ = min(max(2.1, ln * (.72 if cj else .62) + .3), 5.4, min(h - .4, 15) - y0); W_ = .92 if cj else .8; S_[q] = y0 + H_ + .25
+                two = cj and ln > 8; ln = math.ceil(ln / 2) if two else ln; H_ = min(max(2.1, ln * (.72 if cj else .62) + .3), 5.4, min(h - .4, 15) - y0); W_ = 1.35 if two else .92 if cj else .8; S_[q] = y0 + H_ + .25
                 X, Z = c[0] + r[0] * L * f + ox * (.3 + W_ / 2), c[1] + r[1] * L * f + oz * (.3 + W_ / 2); Y = y0 + H_ / 2 + e0; md = 'v' if cj else 'rot'
                 for sg in (1, -1):     # 招牌垂直於牆，兩面都看得到；r2 是觀看者的右方 = 上 x 法線
                     nn = (r[0] * sg, r[1] * sg); r2 = (nn[1], -nn[0]); sign(X + nn[0] * .16, Y, Z + nn[1] * .16, r2, nn, W_, H_, n, bg, tc, md, f=fo, bands=bd, look=lk if md == 'v' else min(lk, 1))
@@ -199,11 +204,17 @@ for k, (i, a, c, (ox, oz), L, dist, rn, h, e0, shop, kind) in enumerate(walls):
 bn = 0
 for i, ks in byb.items():
     b = blds[i]; n = clean_name('康寧大廈' if '奇異鳥' in b['name'] else b['name'])
-    if not n or not CJK.search(n) or b['kind'] in ('apartments', 'residential', 'house') or (b['h'] < 9 and b['kind'] != 'temple'): continue
+    if not n or not CJK.search(n) or b['kind'] == 'house' or '時春詠園' in n or (b['h'] < 9 and b['kind'] != 'temple'): continue
     w = walls[max(ks, key=lambda k: walls[k][4])]; _, a, c, (ox, oz), L, *_r = w; r = ((a[0] - c[0]) / L, (a[1] - c[1]) / L)
     if L < 5: continue
     tp = b['kind'] == 'temple'; H_ = 1.1 if tp else min(2.4, b['h'] * .1, L * .9 / len(n) / .78); y = (4.4 if tp else b['h'] - H_ * .75 - .3) + b['e']; W_ = min(L * .95, len(n) * H_ * .86 + .6); mx, mz = (a[0] + c[0]) / 2, (a[1] + c[1]) / 2
     if tp: sign(mx + ox * .3, y, mz + oz * .3, r, (ox, oz), W_, H_, n, '#8e1b16', 1, 'h', f=4, look=1); backing(mx + ox * .11, y, mz + oz * .11, r, W_ + .05, H_ + .05, .2, '#3c3e42')
+    elif b['kind'] in ('apartments', 'residential') or b['h'] < 44 and hsh('bv', i) < .72:      # 住宅與老大樓：樓名直寫在牆角，大門旁再一塊
+        col = '#d9b566' if hsh('bm', i) < .5 else '#e3e6e8'; fo = 4 if hsh('bf', i) < .6 else 1; g_ = min(1.5, (b['h'] - 7) * .5 / len(n), L * .2)
+        if g_ < .4: continue
+        u = L / 2 - g_ * .5 - .35; sg = 1 if hsh('bs', i) < .5 else -1; sign(mx + r[0] * u * sg + ox * .1, b['h'] + b['e'] - .8 - g_ * len(n) * .54, mz + r[1] * u * sg + oz * .1, r, (ox, oz), g_, g_ * len(n) * 1.08, n, col, 6, 'cutv', f=fo)
+        q = min(.62, 3.4 / len(n)); u2 = min(u, 3.2) * -sg
+        if b['h'] > 11: sign(mx + r[0] * u2 + ox * .3, 4.5 + b['e'] + q * len(n) * .54, mz + r[1] * u2 + oz * .3, r, (ox, oz), q + .3, q * len(n) * 1.08 + .3, n, '#3a322c' if hsh('bp', i) < .6 else '#7c1d1a', 1, 'v', f=fo, look=1); backing(mx + r[0] * u2 + ox * .14, 4.5 + b['e'] + q * len(n) * .54, mz + r[1] * u2 + oz * .14, r, q + .34, q * len(n) * 1.08 + .34, .28, '#3c3e42')
     else:      # 大樓名：沒有底板的立體金屬字，屋頂下緣與大門上方各一組
         sign(mx + ox * .1, y, mz + oz * .1, r, (ox, oz), W_, H_, n, '#e3e6e8' if hsh('bm', i) < .6 else '#d9b566', 6, 'cut', f=1 if hsh('bf', i) < .5 else 4)
         if b['h'] > 14: sign(mx + ox * .1, 4.75 + b['e'], mz + oz * .1, r, (ox, oz), min(L * .6, len(n) * .8), .8, n, '#e3e6e8' if hsh('bm', i) < .6 else '#d9b566', 6, 'cut', f=1 if hsh('bf', i) < .5 else 4)

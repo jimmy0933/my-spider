@@ -123,7 +123,7 @@ for r in near_:
             if roadP.contains(Point(ce)) or deckP.contains(Point(ce)) or waterP.contains(Point(ce)): continue
             M(VCOL, *c, True).box(c[0], .07, c[1], L + .02, .14, .22, CURB, yaw)
             if hsh('rl', r['id'], s, k // 8) < .6: strip(*offs(a, b, s * (r['w'] / 2 - .12)), .1, .036, REDL)
-            if hsh('hd', r['id'], s, k // 5) < .62 and L > 5 and free(*ce, .7) and not any(abs(ce[0] - x) < 3.2 and abs(ce[1] - z) < 3.2 and (x, z) not in TSET for i in (-1, 0, 1) for j in (-1, 0, 1) for x, z in taken.get((int(ce[0] // 10) + i, int(ce[1] // 10) + j), ())):
+            if hsh('hd', r['id'], s, k // 5) < (.18 if r['name'].endswith('街') else .62) and L > 5 and free(*ce, .7) and not any(abs(ce[0] - x) < 3.2 and abs(ce[1] - z) < 3.2 and (x, z) not in TSET for i in (-1, 0, 1) for j in (-1, 0, 1) for x, z in taken.get((int(ce[0] // 10) + i, int(ce[1] // 10) + j), ())):
                 q = .6 / L; A_, B_ = (a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q), (b[0] - (b[0] - a[0]) * q, b[1] - (b[1] - a[1]) * q); hedge(A_, B_, s * (r['w'] / 2 + .9), .62 + .25 * hsh('hh', r['id'], s), .85, LG[int(hsh('hc', r['id'], s, k // 5) * 4)]); cnt('綠籬')
                 taken.setdefault((int(ce[0] // 10), int(ce[1] // 10)), []).append(ce)
 log('街道', nstreet)
