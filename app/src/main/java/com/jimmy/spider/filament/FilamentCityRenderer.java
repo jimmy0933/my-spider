@@ -157,6 +157,9 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     /** 每張外牆貼圖裡有幾格窗 x 幾層樓（夜間亮燈以此為單位），第三個數字 1 = 實拍 */
     private static final float[][] CELLS = {{4, 7, 1}, {5, 5, 1}, {8, 3, 1}, {10, 6, 1}, {4, 4, 1}, {4, 4, 1},
         {12, 4, 1}, {3, 4, 1}, {4, 5, 1}, {4, 12, 1}, {4, 4, 1}, {4, 4, 1}};
+    /** 每張外牆貼圖涵蓋的寬、高與窗戶凹進去的深度（公尺） */
+    private static final float[][] RELIEF = {{24f, 24.5f, 0.15f}, {22f, 17f, 0.3f}, {16.4f, 11.1f, 0.25f}, {36f, 21f, 0.3f}, {12.8f, 13.4f, 0.12f}, {12.8f, 13.4f, 0.12f},
+        {16.2f, 14.8f, 0f}, {9.9f, 14f, 0.28f}, {14.4f, 17.5f, 0.5f}, {9.2f, 42f, 0.3f}, {12.8f, 13.4f, 0.16f}, {12.8f, 13.4f, 0.14f}};
     private static final int PHOTO0 = 2, MAT_LEAF = 23;
     private static final int MAT_SHOP = 0, MAT_SOLID = 8, MAT_GROUND = 9, MAT_SIGN = 10;
     private final MaterialInstance[] miFacade = new MaterialInstance[FACADES.length];
@@ -518,6 +521,8 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             mi.setParameter("albedoMap", loadTexture("textures/tw_" + FACADES[i] + (i >= PHOTO0 ? ".webp" : ".png"), true), repS);
             float[] cl = i >= PHOTO0 ? CELLS[i - PHOTO0] : new float[]{4, 4, 0};
             mi.setParameter("cells", cl[0], cl[1], cl[2]);
+            float[] rl = i >= PHOTO0 ? RELIEF[i - PHOTO0] : new float[]{1, 1, 0};
+            mi.setParameter("relief", rl[0], rl[1], rl[2]);
             mi.setParameter("normalMap", loadTexture("textures/tw_" + FACADES[i] + "_nrm.jpg", false), repS);
             mi.setParameter("grain", grain, repS);
             mi.setParameter("frontMap", front, makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE));

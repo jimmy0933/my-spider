@@ -205,7 +205,7 @@ public class MainActivity extends Activity {
     // ---- 設定與存檔（都放在 SharedPreferences，關掉 App 也不會不見）----
     private static final String CUSTOM = "*here";       // 「把這裡設成起點」存的自訂位置
     private static final String[] QUALITY = {"自動", "最高", "高", "中", "省電"};
-    private static final String[] LANDMARKS = {"台北老爺大酒店", "台北晶華酒店", "圓山大飯店", "行天宮", "美麗華百樂園", "台北大倉久和大飯店",
+    private static final String[] LANDMARKS = {"奇異鳥美語松江校", "台北老爺大酒店", "台北晶華酒店", "圓山大飯店", "行天宮", "美麗華百樂園", "台北大倉久和大飯店",
         "臺北市立美術館", "台北萬豪酒店", "臺北轉運站", "微風廣場", "兄弟飯店", "長春市場", "中山區行政中心"};
     private final java.util.ArrayList<String> starts = new java.util.ArrayList<>();
     private int qualityMode = -1;                        // -1 自動
@@ -229,7 +229,7 @@ public class MainActivity extends Activity {
 
     private String startText() {
         String s = prefs.getString("start", "");
-        if (s.isEmpty()) return "跟著時段換";
+        if (s.isEmpty()) return "時春詠園（預設）";
         if (!s.equals(CUSTOM)) return s;
         String[] q = prefs.getString("startHere", "").split(",", -1);
         return "我的地點" + (q.length > 4 && !q[4].isEmpty() ? "（" + q[4] + "）" : "");

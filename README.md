@@ -40,7 +40,7 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 
 `veil.bin` 是空拍影像被打馬賽克（機場、管制區）的範圍，用 `python3 tools/city/veil.py app/src/main/assets/city/veil.bin` 產生；只有 0/1 格子，不含影像。
 `matc` 版本要跟 Filament 一樣是 1.70.0。
-地圖沒畫到的房子，先用建照套繪圖補（`tools/city/infill.py`），再補上對照空拍找到、地圖卻沒有的屋頂；樓高依隔壁推估，不是實際測繪。`land.json` 是比對結果（方正的房屋輪廓與綠地輪廓，不含影像）。`arcade.py` 做騎樓，`paint.py` 做路面文字與空地圍籬。`landmarks_street.py` 依 OpenStreetMap 的真實位置放 YouBike 站與捷運出入口，並放店門口立牌。
+地圖沒畫到的房子，先用建照套繪圖補（`tools/city/infill.py`），再補上對照空拍找到、地圖卻沒有的屋頂；樓高依隔壁推估，不是實際測繪。`land.json` 是比對結果（方正的房屋輪廓與綠地輪廓，不含影像）。`arcade.py` 做騎樓，`paint.py` 做路面文字與空地圍籬。`landmarks_street.py` 依 OpenStreetMap 的真實位置放 YouBike 站與捷運出入口，並放店門口立牌。`special.py` 是手工加細節的地點。招牌用到思源黑體／宋體、全字庫正楷體與 justfont 粉圓，建城市時以環境變數 `HUNINN=<粉圓字型路徑>` 指定粉圓。
 
 沒有高度資料的建築用樓層數或類型估算；外牆照片取自台北街頭的真實大樓與公寓，但不是每一棟自己的照片；店家位置以地圖資料為準，可能缺漏或過時。
 
@@ -74,6 +74,9 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
   - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 大安區 Da'An 麗水街 Lishui Street shop 東門西服店 Tailor March 2024 R12S 01.jpg`，CC0
   - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 永康街 YongKang Street shop 富麗華不動產 real estate agent March 2024 R12S 01.jpg`，CC0
   - MAm ROFOW 022，`TW 台灣 Taiwan 台北 Taipei 永康街 YongKang Street shop 蝦皮店 March 2024 R12S.jpg`，CC0
+  - 新增店面（同系列台北街頭照片，CC0，檔名含 `R12S`）：永康街 `台灣一品 noodle shop`、`shop 蝦皮店`、`Yongkang Street morning` 系列、遼寧街 `bakery shop morning`與 `s_*.jpg` 其餘裁切，由 `tools/city/src/shops_crop.py` 產生
+- 招牌字型：Noto Sans/Serif CJK（SIL OFL 1.1）、全字庫正楷體（政府資料開放授權條款／OFL）、jf open 粉圓（SIL OFL 1.1）
+- 店名與品牌屬於各店家所有，招牌只用文字與配色表現，位置依地圖資料
 - 行人：Microsoft Rocketbox Avatar Library（MIT，© 2020 Microsoft，授權全文在 `tools/people/LICENSE-rocketbox.txt`），由 `tools/people/convert.js` 減面與合併貼圖
 - 水泥、柏油、樹皮、葉片：ambientCG Concrete034、Asphalt031、Asphalt026C、Bark007、LeafSet005、LeafSet023（CC0）
 - Google Filament 1.70.0：Apache-2.0
@@ -84,4 +87,4 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 ## 發佈新版
 
 1. 先確認 repo 已設定 4 個簽章 secrets（缺少時 workflow 會停下並提醒）。
-2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.7.0`）；只會保留最新的 release。
+2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.8.0`）；只會保留最新的 release。

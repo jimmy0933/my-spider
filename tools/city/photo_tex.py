@@ -66,7 +66,16 @@ def teal(a, lo=70, hi=250, s=.10): h = cv2.cvtColor((np.clip(a, 0, 255) / 255).a
 a = flat(img('cream8'), 150, .7); h, m = teal(a, 130, 220, .2); h[..., 1] *= np.where(m > .5, .5, .35); save('p_cream', seam(cv2.cvtColor(h, cv2.COLOR_HSV2BGR) * 255), m * .85)
 a = flat(img('hotel0'), 138, .7); h = cv2.cvtColor((np.clip(a, 0, 255) / 255).astype('f4'), cv2.COLOR_BGR2HSV); h[..., 1] *= .78; a = cv2.cvtColor(h, cv2.COLOR_HSV2BGR) * 255
 m = grid([(.045, .20), (.46, .645)], [(k / 5 + .045, k / 5 + .108) for k in range(5)]) * (lum(a) < 120); save('p_hotel', seam(a), m * .85)
-a = flat(img('strip29'), 138, .9); m = cv2.GaussianBlur(((a[..., 2] - a[..., 0] > 26) & (lum(a) > 120)).astype('f4'), (0, 0), 2); save('p_strip', seam(a), m * .5)
+a = flat(cv2.resize(cv2.imread(D + '/concrete034.jpg').astype('f4'), (S, S)), 138, .9) * np.array([.93, .98, 1.02], 'f4'); m = np.zeros((S, S), 'f4'); r = random.Random(8); gl = img('glass5'); gl = cv2.resize(gl, (S, S)); ys_ = [round(k * S / 12) for k in range(13)]
+for j in range(12):      # 直條大樓：凸出的直柱之間，每層一扇窗加一段窗台牆
+    for i in range(4):
+        x, y0, y1 = i * 256, ys_[j], ys_[j + 1]; x0, x1 = x + 30, x + 226; yw = y0 + 54; a[yw:y1, x0:x1] *= .78; a[yw:yw + 4, x0:x1] *= 1.3; a[y0:y1, x0 - 5:x0] *= .5; a[y0:y1, x1:x1 + 5] *= .5
+        q = gl[r.randrange(0, 900):][:54]; q = np.resize(q, (54, S, 3)); o = r.randrange(0, 800); w = q[:, o:o + x1 - x0]; w = w * (62 / max(1, lum(w).mean())) * np.linspace(.6, 1.15, 54)[:, None, None]
+        if r.random() < .45: n = r.randrange(10, 46); c0 = r.choice((0, 98)); w[:n, c0:c0 + 98] = np.array([138, 150, 156]) * (.85 + .15 * (np.arange(98) % 7 > 1))[None, :, None]
+        a[y0:yw, x0:x1] = w; a[y0:y0 + 5, x0:x1] *= .45
+        for xx in (x0, x0 + 96, x1 - 4): a[y0:yw, xx:xx + 4] = (96, 100, 100)
+        m[y0 + 5:yw, x0 + 4:x1 - 4] = 1
+save('p_strip', seam(a, 4), cv2.GaussianBlur(m, (0, 0), 1) * .85)
 b = cv2.resize(img('b_wall')[:350], (44, 104), interpolation=cv2.INTER_AREA); b = flat(np.tile(np.vstack([np.hstack([b, b[:, ::-1]])] * 2), (5, 12, 1))[:S, :S], 118, .9)
 apt('p_brick', b, [('b_win', 1, 150, 184, 34, 1), ('b_win2', 1, 190, 190, 32, 1), ('b_balc', 2, 440, 196, 30, .7), ('b_win', 1, 150, 184, 34, 1)], 5, (1.25, 1.35, 1.35))
 # 側牆（沒有臨街的那幾面）：白磁磚與水泥，零星小窗、冷氣、落水管、雨水痕
@@ -103,8 +112,8 @@ t_ = cv2.resize(np.dstack([c, al * 255]), (512, 512), interpolation=cv2.INTER_AR
 
 # 店面：第 2~7 格換成實拍，再加第三列 4 格
 A = cv2.imread(f'{OUT}/tw_front.png', cv2.IMREAD_UNCHANGED).astype('f4')
-A = np.vstack([A, np.zeros((512, 2048, 4), 'f4')])
-for k, n, g, e in ((8, 's_drink', .9, 1), (9, 's_door', .3, 1.1), (10, 's_glassdoor', .7, 1), (11, 's_lobby', .6, 1), (2, 's_nomad', 1.0, 1), (3, 's_cloth', .9, .9), (4, 's_rack', .9, .9), (5, 's_shutter', .0, 1.1), (6, 's_tailor', .55, 1.1), (7, 's_cafe', .9, 1.15)):
+A = np.vstack([A, np.zeros((1024, 2048, 4), 'f4')])
+for k, n, g, e in ((0, 's_mart', 1.0, 1), (1, 's_window', .8, 1), (12, 's_noodle', .8, 1), (13, 's_resto', .9, 1), (14, 's_bakery', .9, 1), (15, 's_stair', .7, 1), (8, 's_drink', .9, 1), (9, 's_door', .3, 1.1), (10, 's_glassdoor', .7, 1), (11, 's_lobby', .6, 1), (2, 's_nomad', 1.0, 1), (3, 's_cloth', .9, .9), (4, 's_rack', .9, .9), (5, 's_shutter', .0, 1.1), (6, 's_tailor', .55, 1.1), (7, 's_cafe', .9, 1.15)):
     a = img(n) * e; l = lum(a); y, x = k // 4 * 512, k % 4 * 512; A[y:y + 512, x:x + 512] = np.dstack([a, g * np.clip(60 + l * .9, 0, 235)])
 Image.fromarray(np.clip(A, 0, 255).astype('u1')[..., [2, 1, 0, 3]], 'RGBA').save(f'{OUT}/tw_front.webp', quality=90, method=6, exact=True); os.remove(f'{OUT}/tw_front.png')
 for n in ('apt', 'balc', 'tower', 'office', 'glass', 'hotel'):      # 手繪外牆全部由實拍取代

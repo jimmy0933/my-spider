@@ -40,6 +40,8 @@ for ev, e in ET.iterparse(SRC + '/osm.xml'):
     elif e.tag == 'way': ways[e.get('id')] = ([n.get('ref') for n in e.findall('nd')], t)
     else: rels[e.get('id')] = ([(m.get('type'), m.get('ref'), m.get('role')) for m in e.findall('member')], t)
     e.clear()
+ways['772392444'][1].update({'name': '時春詠園', 'building': 'apartments', 'building:levels': '12'})      # 建國北路二段 107～113 號
+ways['364955309'][1].update({'name': '奇異鳥美語松江校'})      # 松江路 289 號（康寧大廈 2～4 樓）
 log('OSM', len(nodes), len(ways))
 def pts(w): return [nodes[n] for n in ways[w][0] if n in nodes]
 def clean(p):
@@ -536,10 +538,13 @@ def lod_b(b, mat, tc, sinks, e0):
     for m in [ML(GROUND, *b['c'])] + ([M(GROUND, *b['c'])] if len(sinks) > 1 else []): m.poly([(x, h, z) for x, z in v], [(x / 4, z / 4) for x, z in v], (0, 1, 0), (rc[0], rc[1], rc[2], .05), idx, (1, 0, 0))
 STEEL = [lin(c, .3) for c in ('#b9bdbb', '#8b8f8a', '#dadcd6', '#6c5f52')]
 TIN = [lin(c, .2) for c in ('#4f9a78', '#5aa58a', '#9fb0ad', '#3f86a0', '#b06a4c')]
-def fitout(a, c, o, L, y0, fh, fl, i):
+def fitout(a, c, o, L, y0, fh, fl, i, wc):
     """老公寓臨街面的立體配件：外凸鐵窗、冷氣室外機、雨棚、落水管（只在靠近時顯示）"""
     ux, uz = (c[0] - a[0]) / L, (c[1] - a[1]) / L; yaw = math.atan2(-uz, ux); v = M(VCOL, (a[0] + c[0]) / 2, (a[1] + c[1]) / 2, True); n = int(L // 3.2)
     def P(s, d): return a[0] + ux * s + o[0] * d, a[1] + uz * s + o[1] * d
+    def plate(s0, s1, d, ya_, yb_, col, d0=0, under=False):      # 只畫看得到的正面（與底面），省頂點
+        q = [P(s1, d), P(s0, d)]; v.quad([(q[0][0], ya_, q[0][1]), (q[1][0], ya_, q[1][1]), (q[1][0], yb_, q[1][1]), (q[0][0], yb_, q[0][1])], [(0, 0)] * 4, (o[0], 0, o[1]), col)
+        if under: w = [P(s0, d0), P(s1, d0)]; v.quad([(w[1][0], ya_, w[1][1]), (w[0][0], ya_, w[0][1]), (q[1][0], ya_, q[1][1]), (q[0][0], ya_, q[0][1])], [(0, 0)] * 4, (0, -1, 0), mul(col, .7))
     for f in range(min(fl, 5)):
         y = y0 + f * fh
         for k in range(n):
@@ -552,7 +557,30 @@ def fitout(a, c, o, L, y0, fh, fl, i):
                 x, z = P(s + (1.0 if u < .26 else -1.0), .24); v.box(x, y + .62, z, .82, .58, .32, lin('#d9dad5', .15), yaw); x, z = P(s + (1.0 if u < .26 else -1.0) - .12, .41); R_ = .2
                 K = [(x + ux * R_ * math.cos(t), y + .62 + R_ * math.sin(t), z + uz * R_ * math.cos(t)) for t in [q * math.pi / 4 for q in range(8)]][::-1]; v.poly(K, [(0, 0)] * 8, (o[0], 0, o[1]), lin('#55585a', .1), [w_ for q in range(1, 7) for w_ in (0, q, q + 1)], (ux, 0, uz))
             elif u < .44: x, z = P(s, .42); v.box(x, y + 2.5, z, 2.2, .05, .84, TIN[int(u * 1000) % 5], yaw)      # 遮雨棚
+            elif u < .64 and y0 + f * fh > 3:      # 外推陽台：樓板、女兒牆，有的晒衣服、有的種花
+                pc = wc if hsh('bc', i) < .55 else [lin('#c9b9a4'), lin('#8f7f72'), lin('#dad8d0'), lin('#a9bcb4')][int(hsh('bd', i) * 4)]
+                plate(s - 1.35, s + 1.35, .73, y - .02, y + 1.02, pc, 0, True); x, z = P(s, .69); v.box(x, y + 1.04, z, 2.76, .07, .16, mul(pc, .7), yaw)
+                for g_ in (-1, 1):
+                    A, B = P(s + g_ * 1.35, 0), P(s + g_ * 1.35, .73); A, B = (B, A) if g_ > 0 else (A, B); v.quad([(B[0], y - .02, B[1]), (A[0], y - .02, A[1]), (A[0], y + 1.02, A[1]), (B[0], y + 1.02, B[1])], [(0, 0)] * 4, (ux * g_, 0, uz * g_), pc)
+                if u < .52:
+                    x, z = P(s, .5); v.box(x, y + 2.32, z, 2.4, .03, .03, STEEL[0], yaw)
+                    for g_ in range(5):
+                        if hsh('cl', i, f, k, g_) < .75: hh = .5 + .4 * hsh('ch', i, f, k, g_); plate(s - 1.2 + g_ * .48, s - .8 + g_ * .48, .5, y + 2.3 - hh, y + 2.3, [lin('#d9d9d6'), lin('#39506f'), lin('#8b3f45'), lin('#2c2d31'), lin('#b9a77a'), lin('#6f8f9c')][int(hsh('cq', i, f, k, g_) * 6)])
+                elif u < .58:
+                    for g_ in range(4): x, z = P(s - 1.0 + g_ * .66, .7); v.box(x, y + 1.18, z, .5, .3 + .2 * hsh('pl', i, f, k, g_), .3, lin(('#33512a', '#3f6330', '#2a4526')[g_ % 3]), yaw + g_)
+    if L > 5 and hsh('sl', i) < .7:      # 樓板線
+        for f in range(min(fl, 6)): plate(0, L, .15, y0 + f * fh - .07, y0 + f * fh + .1, mul(wc, .78), 0, True)
     if hsh('pipe', i) < .7 and L > 5: x, z = P(.35, .07); v.box(x, y0 + fl * fh / 2, z, .1, fl * fh, .1, lin('#b9bbb4'), yaw, False)
+FINC = {P_MUST: lin('#7d6a33'), P_STRIP: lin('#8f8b82'), P_GREY: lin('#6f675f'), P_HOTEL: lin('#b48f79')}
+def relief(a, c, o, L, y0, y1, fl, bays, mt, tc):
+    """大樓外牆的立體直柱（芥黃、直條）與每層窗檐（灰磚、旅館）"""
+    ux, uz = (c[0] - a[0]) / L, (c[1] - a[1]) / L; yaw = math.atan2(-uz, ux); m = ((a[0] + c[0]) / 2, (a[1] + c[1]) / 2); col = tuple(FINC[mt][j] * tc[j] for j in range(3)) + (0,)
+    if mt in (P_MUST, P_STRIP):
+        v = M(VCOL, *m); w, d = (.95, .4) if mt == P_MUST else (.5, .5)
+        for k in range(bays + 1): s = min(L - w / 2, max(w / 2, L * k / bays)); v.box(a[0] + ux * s + o[0] * d / 2, (y0 + y1) / 2, a[1] + uz * s + o[1] * d / 2, w, y1 - y0, d, col, yaw, False)
+    else:
+        v = M(VCOL, *m, True)
+        for k in range(1, min(fl, 14) + 1): v.box(m[0] + o[0] * .16, y0 + (y1 - y0) * k / fl - .02, m[1] + o[1] * .16, L, .16, .32, col, yaw)
 def build_b(b):
     st = b['st'] = style(b); p, q, h, base = b['p'], b['q'], b['h'], b['base']; i = b['id']; e0 = b['e']
     pal = TILES; tc = pal[int(hsh('c', i) * len(pal))]
@@ -592,7 +620,8 @@ def build_b(b):
         else:
             nb, nf, bw, fh = FAC[mt]; fl = max(1, round((h - ya) / fh)); bays = max(1, round(L / bw)); off = int(hsh('o', i) * nb) / nb
             wall(mt, ya, h, off, off + bays / nb, fl / nf, 0, tc)
-            if face and L > 3 and base == 0 and st in OLD: fitout(a, c, (ox, oz), L, ya + e0, (h - ya) / fl, fl, i)
+            if face and L > 3 and base == 0 and st in OLD: fitout(a, c, (ox, oz), L, ya + e0, (h - ya) / fl, fl, i, mul(tc[:3] + (0,), .55))
+            elif L > 6 and not hid and mt in (P_MUST, P_STRIP, P_GREY, P_HOTEL): relief(a, c, (ox, oz), L, ya + e0, h + e0, fl, bays, mt, tc)
         # 女兒牆與樓層線腳
         if L > 1.2: M(VCOL, *m).quad([(a[0], h + e0, a[1]), (c[0], h + e0, c[1]), (c[0], h + e0 + .9, c[1]), (a[0], h + e0 + .9, a[1])], [(0, 0)] * 4, (-N[0], 0, -N[2]), mul(tc[:3] + (0,), .8))
         if L > 1.2: wall(F_BLANK, h, h + .9, 0, L / 12, .08, 0, tc)
@@ -619,7 +648,7 @@ def build_b(b):
             x, z = pts_.pop(0); W = min(6, math.sqrt(inner.area) * .5); r_ = affinity.rotate(box(x - W / 2, z - W / 2, x + W / 2, z + W / 2), -math.degrees(yaw), origin=(x, z))
             if p.buffer(-.4).contains(r_): extras.append((r_, h + e0, h + e0 + 3.4, mul(tc[:3] + (0,), .9), yaw, x, z, W, W)); pts_ = [o for o in pts_ if not r_.buffer(1.3).contains(Point(o))]
         for x, z in pts_[:1 + int(ar / 160)][:4]:   # 不鏽鋼水塔
-            if any(math.dist((x, z), q) < 16 for q in ((-557, 362), (3001, -2934), (-495, 485))): continue      # 關卡起點附近留空，才不會擋住鏡頭
+            if any(math.dist((x, z), q) < 16 for q in ((910, -278), (-557, 362), (3001, -2934), (-495, 485))): continue      # 關卡起點附近留空，才不會擋住鏡頭
             y_ = h + e0; v.box(x, y_ + .45, z, 1.3, .9, 1.3, CONC2, yaw, False); v.cyl(x, y_ + .9, z, .85, 1.7, lin('#b4babd', GLOSS), 12, None, False); v.cyl(x, y_ + 2.6, z, .85, .3, lin('#a8afb3', GLOSS), 12, .1, False)
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'arcade.py')).read())
 def work(k):
@@ -709,12 +738,13 @@ for r in near_:
         o = sd * (r['w'] / 2 + (1.3 if r['c'] != 'residential' else -.9)); k = 0
         for x, z, a in along(r, 1.0, o):
             k += 1
-            if hsh('pk', r['id'], sd, k // 9) > (.12 if r['c'] != 'residential' else .08) or k % 9 > 6 or not inside(x, z, -5) or jd(x, z) < r['w'] * .5 + 7 or not free(x, z, 1.0): continue
+            if hsh('pk', r['id'], sd, k // 9) > (.14 if r['c'] != 'residential' else .15) or k % 9 > 6 or not inside(x, z, -5) or jd(x, z) < r['w'] * .5 + 7 or not free(x, z, 1.0): continue
             scooter(M(VCOL, x, z, True), x, z, a + math.pi / 2 * sd + .12, SC[int(hsh('pc', round(x, 1), round(z, 1)) * 7)]); parked += 1
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'streets.py')).read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'landmarks_street.py')).read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'life.py')).read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'paint.py')).read())
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'special.py')).read())
 proto = Mesh(); scooter(proto, 0, 0, -math.pi / 2, lin('#e8e8e6', .5), True)
 
 # 廟宇：橘瓦燕尾屋頂

@@ -34,7 +34,7 @@ for k, F in FC_.items():
     b['arc'] = ({f[0] for f in F}, S_, void.intersection(b['p']), qi); narc += 1
 log('騎樓', narc)
 def build_arc(b, tc):
-    _, S_, void, qi = b['arc']; bd = b['p'].exterior; tc4 = tc; cc = mul(tc[:3] + (.1,), .82)
+    _, S_, void, qi = b['arc']; bd = b['p'].exterior; tc4 = tc; cc = mul(tc[:3] + (.1,), .82); pk_ = [(.62, .60, .57), (.50, .40, .34), (.66, .62, .52), (.44, .47, .48), (.56, .50, .47)][int(hsh('pc', b['id']) * 5)]; pc4 = tuple(tc[j] * pk_[j] for j in range(3)) + (tc[3],)      # 柱子貼深淺不同的磚
     for a, c in zip(qi, qi[1:] + qi[:1]):
         L = math.dist(a, c); m = ((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)
         if L < .08 or bd.distance(Point(m)) < .05: continue
@@ -50,10 +50,10 @@ def build_arc(b, tc):
             x, z = P(s, .3); K_ = [(x + (u[0] * p + n[0] * q) * .25, z + (u[1] * p + n[1] * q) * .25) for p, q in ((-1, 1), (1, 1), (1, -1), (-1, -1))]; w_ = M(F_BLANK, *m)
             for e, g_ in zip(K_, K_[1:] + K_[:1]):
                 nq = ((e[0] + g_[0]) / 2 - x, (e[1] + g_[1]) / 2 - z); e, g_ = (e, g_) if (g_[1] - e[1]) * nq[0] - (g_[0] - e[0]) * nq[1] > 0 else (g_, e)
-                w_.quad([(g_[0], 0, g_[1]), (e[0], 0, e[1]), (e[0], ARC_H, e[1]), (g_[0], ARC_H, g_[1])], [(0, .25), (.042, .25), (.042, 0), (0, 0)], (nq[0], 0, nq[1]), tc4)
+                w_.quad([(g_[0], 0, g_[1]), (e[0], 0, e[1]), (e[0], ARC_H, e[1]), (g_[0], ARC_H, g_[1])], [(0, .25), (.042, .25), (.042, 0), (0, 0)], (nq[0], 0, nq[1]), pc4)
             g_ = M(VCOL, *m, True); g_.box(x, .3, z, .54, .6, .54, mul(cc, .55), yaw, False)      # 柱腳的深色磚
         for o, s in ((o0, .12), (o1, L - .12)):
-            if o: x, z = P(s, ARC_D); v.box(x, ARC_H / 2, z, .24, ARC_H, 1.0, cc, yaw, False)
+            if o: x, z = P(s, ARC_D); v.box(x, ARC_H / 2, z, .24, ARC_H, 1.0, tuple(cc[j] * pk_[j] * .8 for j in range(3)) + (0,), yaw, False)
         g = M(VCOL, *m, True)
         for i in range(k): x, z = P(L * (i + .5) / k, 1.3); g.box(x, ARC_H - .05, z, 1.2, .07, .16, lin('#f4f1e2', GLOW), yaw)      # 日光燈
     for g in getattr(void, 'geoms', [void]):

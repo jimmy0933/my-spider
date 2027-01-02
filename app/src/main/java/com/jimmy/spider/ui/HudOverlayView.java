@@ -237,7 +237,7 @@ public final class HudOverlayView extends View {
 
         pText.setTextSize(13.5f * dp);
         pText.setColor(0xFFCBD5E1);
-        c.drawText("從中山北路盪到行天宮，遠處就是圓山大飯店和台北 101", left, topCards - 24f * dp, pText);
+        c.drawText("從時春詠園盪到行天宮，遠處就是圓山大飯店和台北 101", left, topCards - 24f * dp, pText);
 
         // 三張時段卡片
         for (int i = 0; i < 3; i++) {

@@ -1,5 +1,5 @@
 material { name : tw_facade, shadingModel : lit, flipUV : false, requires : [ uv0, color, tangents ],
-  parameters : [ { type : sampler2d, name : albedoMap }, { type : sampler2d, name : normalMap }, { type : sampler2d, name : frontMap }, { type : sampler2d, name : grain }, { type : float, name : glow }, { type : float, name : litRatio }, { type : float3, name : cells } ] }
+  parameters : [ { type : sampler2d, name : albedoMap }, { type : sampler2d, name : normalMap }, { type : sampler2d, name : frontMap }, { type : sampler2d, name : grain }, { type : float, name : glow }, { type : float, name : litRatio }, { type : float3, name : relief, precision : high }, { type : float3, name : cells } ] }
 fragment {
   float h21(highp vec2 p) { highp vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   // 騎樓：視線穿過柱子間的開口，再走 3 公尺才碰到店面；地磚與天花板也照實際角度算
@@ -8,9 +8,9 @@ fragment {
     highp vec3 along = vec3(n.z, 0.0, -n.x); highp float dn = max(0.06, -dot(d, n)), dx = dot(d, along), h = (1.0 - uv.y) * 4.0, x = uv.x * 16.0;
     highp float tb = 3.0 / dn, tf = d.y < -0.001 ? h / -d.y : 1000.0, tc = d.y > 0.001 ? max(0.0, 3.05 - h) / d.y : 1000.0;
     highp vec2 b = vec2((x + dx * tb) * 0.25, 1.0 - (h + d.y * tb) / 3.05);
-    highp vec2 gx = clamp(dFdx(b), -0.2, 0.2) * vec2(0.25, 0.3333333), gy = clamp(dFdy(b), -0.2, 0.2) * vec2(0.25, 0.3333333);
-    float seed = floor(c.a * 255.0), id = floor(h21(vec2(floor(b.x) + 3.0, seed * 1.7 + 5.0)) * 11.999);
-    highp vec2 f = (vec2(mod(id, 4.0), floor(id * 0.25)) + clamp(vec2(fract(b.x), b.y), 0.004, 0.996)) * vec2(0.25, 0.3333333);
+    highp vec2 gx = clamp(dFdx(b), -0.2, 0.2) * vec2(0.25, 0.25), gy = clamp(dFdy(b), -0.2, 0.2) * vec2(0.25, 0.25);
+    float seed = floor(c.a * 255.0), id = floor(h21(vec2(floor(b.x) + 3.0, seed * 1.7 + 5.0)) * 15.999);
+    highp vec2 f = (vec2(mod(id, 4.0), floor(id * 0.25)) + clamp(vec2(fract(b.x), b.y), 0.004, 0.996)) * vec2(0.25, 0.25);
     vec4 shop = textureGrad(materialParams_frontMap, f, gx, gy);
     highp float tt = min(tb, min(tf, tc)); highp float hx = x + dx * tt; float deep = clamp(dn * tt / 3.0, 0.0, 1.0);
     vec3 col = shop.rgb * shop.rgb * 0.62; vec3 em = shop.rgb * shop.rgb * shop.a;
@@ -25,12 +25,19 @@ fragment {
     prepareMaterial(m);
     vec4 t = texture(materialParams_albedoMap, uv); vec4 c = getColor(); float g = t.a;
     if (materialParams.litRatio > 1.5) { arcade(uv, t, c, m); return; }
+    // 窗戶往內凹：視線穿過牆面後再走一段才碰到玻璃，碰不到就是窗框的側面。relief = 貼圖涵蓋的寬、高與深度（公尺）
+    if (materialParams.relief.z > 0.0 && g > 0.02) {
+      highp vec3 d = -getWorldViewVector(); highp vec3 rn = getWorldGeometricNormalVector(); highp float k = materialParams.relief.z / max(0.28, -dot(d, rn));
+      vec4 deep = texture(materialParams_albedoMap, uv + vec2(dot(d, vec3(rn.z, 0.0, -rn.x)), -d.y) * k / materialParams.relief.xy);
+      float in2 = smoothstep(0.15, 0.55, deep.a), side = smoothstep(0.1, 0.45, g) * (1.0 - in2);
+      t.rgb = mix(mix(t.rgb, deep.rgb * 0.88, smoothstep(0.1, 0.45, g)), deep.rgb * (d.y > 0.0 ? 0.38 : 0.52), side); g *= mix(1.0, 0.1, side);
+    }
     highp vec2 cell = floor(uv * materialParams.cells.xy) + floor(c.a * 255.0) * 7.0; float a = h21(cell), b = h21(cell + 19.7);
     float lit = step(1.0 - materialParams.litRatio, a); vec2 f = fract(uv * materialParams.cells.xy); float photo = materialParams.cells.z;
     // 近看補上磁磚與水泥的顆粒，遠看有雨水痕與深淺不均，牆腳較髒
     highp vec3 wp = getUserWorldPosition(); highp vec3 wn = getWorldGeometricNormalVector(); highp vec2 wq = vec2(wp.x * wn.z - wp.z * wn.x, wp.y); float dist = length(getWorldPosition() - getWorldCameraPosition());
     vec3 g1 = texture(materialParams_grain, wq * 0.9).rgb, g2 = texture(materialParams_grain, wq * vec2(0.11, 0.017) + 0.3).rgb;
-    float fine = mix(0.62 + 0.76 * g1.r, 1.0, clamp(dist / 45.0, 0.0, 1.0)), stain = 0.80 + 0.40 * g2.b, foot = 1.0 - 0.28 * exp(-max(0.0, wp.y) * 1.1);
+    float fine = mix(0.62 + 0.76 * g1.r, 1.0, clamp(dist / 45.0, 0.0, 1.0)), stain = 0.80 + 0.40 * g2.b, foot = 1.0 - 0.24 * exp(-max(0.0, wp.y) * 1.1) - 0.22 * exp(-max(0.0, wp.y) * 5.0);
     t.rgb *= mix(fine * stain * foot, 1.0, g);
     vec3 warm = mix(vec3(1.0, 0.70, 0.36), vec3(0.80, 0.90, 1.0), step(0.62, b));
     m.baseColor.rgb = mix(t.rgb * c.rgb, t.rgb * mix(0.75, 0.95, photo), g);

@@ -20,9 +20,9 @@ public final class CityWorld {
     public static final int MODE_PAUSE = 2;
     public static final int MODE_END = 3;
 
-    public static final String[] LV_NAME = {"中山晨光", "大直夕照", "林森夜色"};
-    public static final String[] LV_SUB  = {"ZHONGSHAN MORNING", "DAZHI SUNSET", "LINSEN NIGHT"};
-    private static final String[] LV_START = {"台北老爺大酒店", "美麗華百樂園", "台北大倉久和大飯店"};
+    public static final String[] LV_NAME = {"中山晨光", "中山夕照", "中山夜色"};
+    public static final String[] LV_SUB  = {"ZHONGSHAN MORNING", "ZHONGSHAN SUNSET", "ZHONGSHAN NIGHT"};
+    private static final String[] LV_START = {"時春詠園", "時春詠園", "時春詠園"};
 
     public static final class HoloRing {
         public float x, y, z, rotY, pulse;
