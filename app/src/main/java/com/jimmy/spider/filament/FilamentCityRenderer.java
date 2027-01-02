@@ -160,6 +160,8 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
     /** 每張外牆貼圖涵蓋的寬、高與窗戶凹進去的深度（公尺） */
     private static final float[][] RELIEF = {{24f, 24.5f, 0.15f}, {22f, 17f, 0.3f}, {16.4f, 11.1f, 0.25f}, {36f, 21f, 0.3f}, {12.8f, 13.4f, 0.12f}, {12.8f, 13.4f, 0.12f},
         {16.2f, 14.8f, 0f}, {9.9f, 14f, 0.28f}, {14.4f, 17.5f, 0.5f}, {9.2f, 42f, 0.3f}, {12.8f, 13.4f, 0.16f}, {12.8f, 13.4f, 0.14f}};
+    /** 近看的磚縫：0 沒有、1 丁掛、2 馬賽克、3 石材板（順序同 FACADES） */
+    private static final float[] TILE = {3, 1, 1, 1, 3, 3, 2, 0, 0, 1, 1, 3, 0, 2};
     private static final int PHOTO0 = 2, MAT_LEAF = 23;
     private static final int MAT_SHOP = 0, MAT_SOLID = 8, MAT_GROUND = 9, MAT_SIGN = 10;
     private final MaterialInstance[] miFacade = new MaterialInstance[FACADES.length];
@@ -524,6 +526,7 @@ public final class FilamentCityRenderer implements CityViewport, Choreographer.F
             float[] rl = i >= PHOTO0 ? RELIEF[i - PHOTO0] : new float[]{1, 1, 0};
             mi.setParameter("relief", rl[0], rl[1], rl[2]);
             mi.setParameter("normalMap", loadTexture("textures/tw_" + FACADES[i] + "_nrm.jpg", false), repS);
+            mi.setParameter("tile", TILE[i]);
             mi.setParameter("grain", grain, repS);
             mi.setParameter("frontMap", front, makeSampler(TextureSampler.WrapMode.CLAMP_TO_EDGE));
             miFacade[i] = mi;

@@ -1,33 +1,65 @@
 # 街上的生活感（由 build_city.py 執行）：路邊與停車場的車、巷弄盆栽、電線、棚頂與高架車站
 CARC = [lin(c, GLOSS) for c in ('#cdd0d1', '#d6d8d8', '#c9cccd', '#b9bdc0', '#a5aaae', '#6c7176', '#2a2c30', '#1f2124', '#7c1f22', '#26406b', '#8a7d68')]
 GLS, TYR, LMP, TLP, PLT = lin('#20282e', GLOSS), lin('#1a1b1d', .1), lin('#f0f2ee', GLOSS), lin('#a5201c', GLOSS), lin('#e8eae6', .2)
-def car(v, x, z, a, col, k):     # k：0 轎車 1 休旅 2 廂型車；車頭朝 +x
-    c_, s_ = math.cos(a), math.sin(a); W_ = lambda p, q, y: (x + p * c_ + q * s_, y, z - p * s_ + q * c_); N_ = lambda a_, b_, e_: (a_ * c_ + e_ * s_, b_, -a_ * s_ + e_ * c_); U4 = [(0, 0)] * 4
-    def hull(P, col, top=None, n0=0):    # P = [(前後, 高, 半寬)]，由車尾底部繞過車頂到車頭底部
-        for s in (1, -1):
-            R = [W_(p, s * w, y) for p, y, w in P]; R = R if s < 0 else R[::-1]; n = len(R); v.poly(R, [(0, 0)] * n, N_(0, .12, s), col, [i for j in range(1, n - 1) for i in (0, j, j + 1)], (c_, 0, -s_))
-        for i, (p, q) in enumerate(zip(P, P[1:])): v.quad([W_(p[0], p[2], p[1]), W_(q[0], q[2], q[1]), W_(q[0], -q[2], q[1]), W_(p[0], -p[2], p[1])], U4, N_(-(q[1] - p[1]), q[0] - p[0], 0), top[i] if top else col)
-    if k == 2: L, body, cab, roof = 2.2, [(-2.2, .3, .84), (-2.25, 1.0, .85), (2.0, 1.0, .85), (2.25, .7, .8), (2.25, .3, .8)], [(-2.22, 1.0, .83), (-2.1, 1.75, .76), (1.25, 1.75, .76), (2.0, 1.0, .82)], [(-2.1, 1.74, .78), (-2.05, 1.86, .74), (1.1, 1.86, .74), (1.26, 1.74, .78)]
-    elif k == 1: L, body, cab, roof = 2.2, [(-2.2, .34, .88), (-2.25, .95, .9), (.95, 1.0, .9), (2.05, .9, .86), (2.25, .62, .82), (2.22, .34, .82)], [(-2.15, .96, .86), (-1.85, 1.5, .7), (.1, 1.55, .7), (.95, 1.0, .84)], [(-1.9, 1.5, .72), (-1.75, 1.61, .66), (-.05, 1.63, .66), (.14, 1.54, .72)]
-    else: L, body, cab, roof = 2.25, [(-2.25, .32, .84), (-2.3, .82, .86), (-1.55, .92, .87), (.85, .9, .87), (2.05, .74, .82), (2.28, .52, .78), (2.25, .28, .78)], [(-1.75, .9, .82), (-.95, 1.36, .66), (.05, 1.39, .66), (.95, .88, .82)], [(-1.0, 1.35, .68), (-.85, 1.44, .62), (-.05, 1.46, .62), (.1, 1.38, .68)]
-    v.quad([W_(-2.15, .8, .045), W_(2.15, .8, .045), W_(2.15, -.8, .045), W_(-2.15, -.8, .045)], U4, (0, 1, 0), lin('#0b0b0c'))      # 車底陰影
-    hull(body, col, [mul(col, .8)] + [col] * (len(body) - 3) + [mul(col, .8)]); hull(cab, col, [GLS, col, GLS])
-    (b0, t0, t1, b1) = cab; lp = lambda p, q, f: tuple(p[i] + (q[i] - p[i]) * f for i in range(3))      # 側窗嵌在車身色的窗框裡，看得到門柱
-    for w0, w1 in (((.64, .95),) if k == 2 else ((.07, .49), (.53, .95))):
-        R = [lp(lp(b0, b1, f), lp(t0, t1, f), g) for f, g in ((w0, .1), (w1, .1), (w1, .88), (w0, .88))]
-        for s in (1, -1): Q = [W_(p, s * (w + .012), y) for p, y, w in R]; v.quad(Q if s > 0 else [Q[1], Q[0], Q[3], Q[2]], U4, N_(0, .2, s), GLS)
-    ww = max(p[2] for p in body) + .012
-    for f in (-1.38, 1.4):       # 輪拱
-        for s in (1, -1):
-            R = [W_(f + .42 * math.cos(t), s * (ww - .006), .3 + .42 * math.sin(t)) for t in [i * math.pi / 5 for i in range(6)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 6, N_(0, 0, s), lin('#0d0e10'), [i for j in range(1, 5) for i in (0, j, j + 1)], (c_, 0, -s_))
-    for f in (-1.38, 1.4):
-        for s in (1, -1):
-            R = [W_(f + .33 * math.cos(t), s * (ww + .004), .33 + .33 * math.sin(t)) for t in [i * math.pi / 5 for i in range(10)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 10, N_(0, 0, s), TYR, [i for j in range(1, 9) for i in (0, j, j + 1)], (c_, 0, -s_))
-            R = [W_(f + .19 * math.cos(t), s * (ww + .012), .33 + .19 * math.sin(t)) for t in [i * math.pi / 4 for i in range(8)]]; v.poly(R if s > 0 else R[::-1], [(0, 0)] * 8, N_(0, 0, s), lin('#7d8184', GLOSS), [i for j in range(1, 7) for i in (0, j, j + 1)], (c_, 0, -s_))
-    def face(f, s, q0, q1, y0, y1, c): R = [W_(f, q0, y0), W_(f, q1, y0), W_(f, q1, y1), W_(f, q0, y1)]; v.quad(R if s < 0 else [R[1], R[0], R[3], R[2]], U4, N_(s, 0, 0), c)
-    for s in (1, -1):
-        q = sorted((s * .45, s * .76)); face(L + .07, 1, *q, .54, .68, LMP); face(-L - .07, -1, *q, .62, .8, TLP)
-    face(L + .06, 1, -.2, .2, .4, .5, PLT); face(-L - .07, -1, -.2, .2, .5, .6, PLT)
+CARS = {}
+# 車身：沿車長的截面 (前後, 半寬, 底高, 腰線高, 頂高, 頂半寬)，共用頂點算出圓滑的曲面
+SHAPE = [
+    dict(S=[(-2.28, .72, .44, .70, .76, .56), (-2.2, .82, .32, .84, .93, .64), (-1.72, .87, .25, .90, 1.0, .68), (-.98, .885, .23, .915, 1.39, .58), (-.2, .89, .23, .915, 1.455, .6), (.3, .89, .23, .91, 1.41, .585), (1.12, .885, .23, .90, .97, .70), (1.75, .87, .25, .83, .89, .66), (2.12, .82, .3, .72, .77, .6), (2.28, .70, .40, .58, .63, .5)], roof=(3, 5), back=2, front=6, ax=(-1.36, 1.4), R=.32),
+    dict(S=[(-2.2, .78, .45, .8, .9, .62), (-2.14, .87, .34, .96, 1.12, .66), (-1.9, .905, .28, 1.0, 1.56, .62), (-1.0, .91, .27, 1.0, 1.655, .64), (.2, .91, .27, .99, 1.6, .625), (1.05, .905, .27, .985, 1.07, .74), (1.75, .89, .28, .93, 1.0, .7), (2.1, .84, .34, .82, .87, .64), (2.25, .74, .44, .66, .7, .54)], roof=(2, 4), back=1, front=5, ax=(-1.32, 1.36), R=.35),
+    dict(S=[(-2.28, .80, .4, 1.0, 1.72, .68), (-2.2, .85, .32, 1.05, 1.86, .74), (-.5, .86, .28, 1.06, 1.93, .75), (1.15, .86, .28, 1.05, 1.88, .73), (1.95, .85, .28, 1.02, 1.12, .72), (2.25, .8, .34, .86, .92, .66), (2.33, .7, .42, .66, .7, .56)], roof=(1, 3), back=0, front=4, ax=(-1.4, 1.5), R=.33)]
+def car_build(v, col, k):
+    Q_ = SHAPE[k]; S = Q_['S']; U4 = [(0, 0)] * 4; n = len(S); m = 11; dark = lin('#101113', .25); trim = lin('#191a1c', .1)
+    ring = lambda s: [(s[0], y, w) for w, y in [(-s[1] * .9, s[2]), (-s[1] * .99, s[2] + (s[3] - s[2]) * .32), (-s[1], s[2] + (s[3] - s[2]) * .72), (-s[1] * .965, s[3]), (-s[5], s[4] - .035), (0, s[4]), (s[5], s[4] - .035), (s[1] * .965, s[3]), (s[1], s[2] + (s[3] - s[2]) * .72), (s[1] * .99, s[2] + (s[3] - s[2]) * .32), (s[1] * .9, s[2])]]
+    P = np.array([ring(s) for s in S]); N = np.zeros_like(P); F = []
+    for h in range(n - 1):
+        for i in range(m - 1): F += [((h, i), (h, i + 1), (h + 1, i)), ((h + 1, i), (h, i + 1), (h + 1, i + 1))]
+    for f in F: q = np.cross(P[f[1]] - P[f[0]], P[f[2]] - P[f[0]]); [N.__setitem__(t, N[t] + q) for t in f]
+    sg = 1 if N[n // 2, 5, 1] > 0 else -1; N *= sg; N[0, :, 0] -= .05; N[-1, :, 0] += .05; b0 = v.n
+    for h in range(n):
+        for i in range(m): v.poly([tuple(P[h, i])], [(0, 0)], N[h, i], col, [], (1, 0, 0))
+    ix = lambda t: b0 + t[0] * m + t[1]
+    for f in F: v.i += [ix(f[0]), ix(f[1] if sg > 0 else f[2]), ix(f[2] if sg > 0 else f[1])]
+    for h, d in ((0, -1), (n - 1, 1)):
+        R = [tuple(t) for t in P[h]]; R = R if np.cross(P[h][5] - P[h][0], P[h][10] - P[h][0])[0] * d > 0 else R[::-1]; v.poly(R, [(0, 0)] * m, (d, .15, 0), mul(col, .9), [t for i in range(1, m - 1) for t in (0, i, i + 1)], (0, 0, 1))
+    def at(f, t, sd, o=.014):      # 車側玻璃面上的點：f 前後，t 0=腰線 1=車頂邊
+        h = max(t_ for t_ in range(n - 1) if S[t_][0] <= f); g = (f - S[h][0]) / (S[h + 1][0] - S[h][0]); i = (7, 6) if sd > 0 else (3, 4); q = [(P[h, j] * (1 - g) + P[h + 1, j] * g) for j in i]; r = q[0] * (1 - t) + q[1] * t; r = r + np.array((0, o * .5, o * sd)); return tuple(r)
+    def face(R, c, want): e = np.cross(np.subtract(R[1], R[0]), np.subtract(R[2], R[0])); R = R if e @ np.array(want, float) > 0 else R[::-1]; e = np.cross(np.subtract(R[1], R[0]), np.subtract(R[2], R[0])); v.quad(R, U4, tuple(e), c)
+    r0, r1 = Q_['roof']; fb0, fb1, ff0, ff1 = S[Q_['back']][0], S[r0][0], S[r1][0], S[Q_['front']][0]; xb, xf = fb0 + (fb1 - fb0) * .45 if k != 1 else fb1 + .06, ff1 - (ff1 - ff0) * .22
+    if k == 2: cuts = [(.05, .05, 1.08, 1.62)]
+    else: mid = (fb1 + ff0) / 2 + .02; cuts = [(xb, fb1 + (.04 if k != 1 else .12), mid - .05, mid - .05), (mid + .05, mid + .05, ff0 - .02, xf)]
+    for sd in (1, -1):
+        for p0, p1, p2, p3 in cuts: face([at(p0, .1, sd), at(p3, .1, sd), at(p2, .86, sd), at(p1, .86, sd)], GLS, (0, 0, sd))
+    def lid(h0, h1, w, t0, t1):      # 前後擋風玻璃
+        A, B = P[h0], P[h1]; g = lambda i, t: A[i] * (1 - t) + B[i] * t; d = np.sign(S[h0][0] - S[h1][0]); o = np.array((d * .02, .02, 0)); R = [g(5, t) + (g(i, t) - g(5, t)) * w + o for i, t in ((4, t0), (5, t0), (6, t0), (6, t1), (5, t1), (4, t1))]
+        face([tuple(R[0]), tuple(R[1]), tuple(R[4]), tuple(R[5])], GLS, (d, 1, 0)); face([tuple(R[1]), tuple(R[2]), tuple(R[3]), tuple(R[4])], GLS, (d, 1, 0))
+    lid(Q_['front'], r1, .9, .08, .93)
+    if k < 2: lid(Q_['back'], r0, .88, .12, .9)
+    else: face([(-2.3, 1.12, -.62), (-2.3, 1.12, .62), (-2.27, 1.62, .6), (-2.27, 1.62, -.6)], GLS, (-1, 0, 0))
+    R_ = Q_['R']; wm = max(s[1] for s in S)
+    for f in Q_['ax']:
+        for sd in (1, -1):
+            for r, o, c, e in ((R_ + .075, .004, lin('#08090a', 0), 10), (R_, .018, TYR, 12), (R_ * .66, .026, lin('#8d9194', .5), 10), (R_ * .6, .032, lin('#26282a', .2), -10)):
+                star = e < 0; e = abs(e)      # 負數：星形，做出輪圈的縫
+                C = [(f + r * (1 - .62 * star * (i_ % 2)) * math.cos(t), R_ + r * (1 - .62 * star * (i_ % 2)) * math.sin(t), sd * (wm + o)) for i_, t in enumerate([i * 2 * math.pi / e for i in range(e)])] if star else [(f + r * math.cos(t), R_ + r * math.sin(t), sd * (wm + o)) for t in [i * 2 * math.pi / e for i in range(e)]]; C = [(p[0], max(.02, p[1]), p[2]) for p in C]; v.poly([(f, R_, C[0][2])] * star + (C if sd > 0 else C[::-1]), [(0, 0)] * (e + star), (0, 0, sd), c, [t for i in range(e) for t in (0, 1 + i, 1 + (i + 1) % e)] if star else [t for i in range(1, e - 1) for t in (0, i, i + 1)], (1, 0, 0))
+    lowy = S[n // 2][2]
+    for sd in (1, -1):
+        w = wm + .006; yb = S[n // 2][3]; face([(Q_['ax'][0] + .42, lowy, sd * w), (Q_['ax'][1] - .42, lowy, sd * w), (Q_['ax'][1] - .42, lowy + .09, sd * w), (Q_['ax'][0] + .42, lowy + .09, sd * w)], trim, (0, 0, sd))      # 側裙
+        for f in ((-.95, -.02, 1.0) if k < 2 else (.02, 1.1)):      # 門縫
+            face([(f, lowy + .1, sd * (w + .002)), (f + .014, lowy + .1, sd * (w + .002)), (f + .014, yb - .03, sd * (w - .012)), (f, yb - .03, sd * (w - .012))], lin('#17181a', .1), (0, 0, sd))
+        for f in ((-.28, .72) if k < 2 else (.2,)): face([(f - .08, yb - .135, sd * (w + .004)), (f + .08, yb - .135, sd * (w + .004)), (f + .08, yb - .105, sd * (w + .004)), (f - .08, yb - .105, sd * (w + .004))], mul(col, .55), (0, 0, sd))      # 門把
+        mx = xf - .1; v.box(mx, yb + .1, sd * (w + .1), .13, .13, .2, mul(col, .92))      # 後照鏡
+        H, T = S[-1], S[0]; fy, by = H[3] + .03, T[3] - .02 if k < 2 else .95
+        def lamp(X, Y, Z, hx, hy, hz, c, d):      # 正面加外側面
+            face([(X + d * hx, Y - hy, Z - hz), (X + d * hx, Y - hy, Z + hz), (X + d * hx, Y + hy, Z + hz), (X + d * hx, Y + hy, Z - hz)], c, (d, 0, 0)); face([(X - hx, Y - hy, Z + sd * hz), (X + hx, Y - hy, Z + sd * hz), (X + hx, Y + hy, Z + sd * hz), (X - hx, Y + hy, Z + sd * hz)], c, (0, 0, sd)); face([(X - hx, Y + hy, Z - hz), (X + hx, Y + hy, Z - hz), (X + hx, Y + hy, Z + hz), (X - hx, Y + hy, Z + hz)], c, (0, 1, 0))
+        lamp(H[0] - .05, fy, sd * .56, .1, .065, .15, LMP, 1); lamp(T[0] + .04, by, sd * (.6 if k < 2 else .7), .07, .08 if k < 2 else .17, .13 if k < 2 else .06, TLP, -1)
+    f1, f0 = S[-1][0], S[0][0]
+    for X, Y, hy, hz, c, d in ((f1 + .03, S[-1][3] + .03, .05, .39, dark, 1), (f1 + .04, .42, .065, .575, trim, 1), (f0 - .04, .44, .065, .6, trim, -1)):      # 水箱罩與保險桿
+        face([(X, Y - hy, -hz), (X, Y - hy, hz), (X, Y + hy, hz), (X, Y + hy, -hz)], c, (d, 0, 0)); face([(X, Y + hy, -hz), (X, Y + hy, hz), (X - d * .12, Y + hy, hz), (X - d * .12, Y + hy, -hz)], c, (0, 1, 0))
+        pl = lambda X, Y, d: face([(X, Y - .065, -.17), (X, Y - .065, .17), (X, Y + .065, .17), (X, Y + .065, -.17)], PLT, (d, 0, 0)); pl(f1 + .05, .5, 1); pl(f0 - .05, .64 if k < 2 else .8, -1)
+    v.quad([(-2.2, .035, .9), (2.2, .035, .9), (2.2, .035, -.9), (-2.2, .035, -.9)], U4, (0, 1, 0), lin('#0b0b0c'))      # 車底陰影
+def car(v, x, z, a, col, k):
+    if (col, k) not in CARS: CARS[col, k] = Mesh(); car_build(CARS[col, k], col, k)
+    v.append(CARS[col, k], x, 0, z, a)
 npark = 0; PARKED = []; CGRID = {}; PERT = {}
 def park(x, z, a, always=False, bay=False):
     global npark
@@ -38,7 +70,7 @@ def park(x, z, a, always=False, bay=False):
     if not all(free(x + dx * o, z + dz * o, .95) for o in (-1.5, 1.5)) or waterP.contains(Point(x, z)) or deckP.contains(Point(x, z)) or not bay and any(roadP.contains(Point(x + dx * o, z + dz * o)) for o in (-2, 0, 2)): return      # 不可以停在馬路上
     if not always and not bay and any(abs(x - p) < 2.4 and abs(z - q) < 2.4 for i in (-1, 0, 1) for j in (-1, 0, 1) for p, q in taken.get((int(x // 10) + i, int(z // 10) + j), ())): return
     tk = (x // 240, z // 240); PERT[tk] = PERT.get(tk, 0) + 1
-    if PERT[tk] > (95 if bay else 75): return        # 每 240 公尺見方最多 75 台，手機才跑得動
+    if PERT[tk] > (80 if bay else 60): return        # 每 240 公尺見方最多 75 台，手機才跑得動
     CGRID.setdefault(g, []).append((x, z)); u = hsh('ck', round(x, 1), round(z, 1)); car(M(VCOL, x, z, True), x, z, a + (math.pi if hsh('cd', round(x), round(z)) < .5 and always else 0), CARC[int(hsh('cc', round(x, 1), round(z, 1)) * len(CARC))], 0 if u < .55 else 1 if u < .88 else 2); npark += 1; PARKED.append((round(x), round(z)))
 BSTOP = STRtree([Point(nodes[n]) for n, t in ntags.items() if t.get('highway') == 'bus_stop' and n in nodes])
 for r in near_:      # 中型街道的路邊停車格（白線），七成有車
@@ -104,5 +136,5 @@ for p, h in canopies:
     for a, b in e:
         x, z = a + (c.x - a) * .12, b + (c.y - b) * .12
         if p.contains(Point(x, z)): v.cyl(x, 0, z, .45 if st_ else .16, y0, lin('#b9bcba', .2), 8, None, False)
-log('停放車輛', npark, '盆栽', npot, '電線', nw, '棚頂', len(canopies))
+log('停放車輛', npark, '每台頂點', [m.n for m in CARS.values()][:3], '盆栽', npot, '電線', nw, '棚頂', len(canopies))
 log('停車樣本', [p for p in PARKED if -700 < p[0] < 0 and -700 < p[1] < 500][::60])

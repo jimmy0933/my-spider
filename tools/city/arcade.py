@@ -53,7 +53,11 @@ def build_arc(b, tc):
                 w_.quad([(g_[0], 0, g_[1]), (e[0], 0, e[1]), (e[0], ARC_H, e[1]), (g_[0], ARC_H, g_[1])], [(0, .25), (.042, .25), (.042, 0), (0, 0)], (nq[0], 0, nq[1]), pc4)
             g_ = M(VCOL, *m, True); g_.box(x, .3, z, .54, .6, .54, mul(cc, .55), yaw, False)      # 柱腳的深色磚
         for o, s in ((o0, .12), (o1, L - .12)):
-            if o: x, z = P(s, ARC_D); v.box(x, ARC_H / 2, z, .24, ARC_H, 1.0, tuple(cc[j] * pk_[j] * .8 for j in range(3)) + (0,), yaw, False)
+            if o:      # 店面兩側的牆柱，也貼磚
+                x, z = P(s, ARC_D); w_ = M(F_BLANK, *m); C4 = [(x + u[0] * p + n[0] * q, z + u[1] * p + n[1] * q) for p, q in ((-.12, .5), (.12, .5), (.12, -.5), (-.12, -.5))]
+                for e, g_ in zip(C4, C4[1:] + C4[:1]):
+                    nq = ((e[0] + g_[0]) / 2 - x, (e[1] + g_[1]) / 2 - z); e, g_ = (e, g_) if (g_[1] - e[1]) * nq[0] - (g_[0] - e[0]) * nq[1] > 0 else (g_, e); t_ = math.dist(e, g_) / 12
+                    w_.quad([(g_[0], 0, g_[1]), (e[0], 0, e[1]), (e[0], ARC_H, e[1]), (g_[0], ARC_H, g_[1])], [(0, .25), (t_, .25), (t_, 0), (0, 0)], (nq[0], 0, nq[1]), pc4)
         g = M(VCOL, *m, True)
         for i in range(k): x, z = P(L * (i + .5) / k, 1.3); g.box(x, ARC_H - .05, z, 1.2, .07, .16, lin('#f4f1e2', GLOW), yaw)      # 日光燈
     for g in getattr(void, 'geoms', [void]):
@@ -61,4 +65,4 @@ def build_arc(b, tc):
         V, T = tri(g); dn = []
         for i, j, k in T.tolist(): dn += [i, j, k] if (V[j][0] - V[i][0]) * (V[k][1] - V[i][1]) - (V[j][1] - V[i][1]) * (V[k][0] - V[i][0]) > 0 else [i, k, j]
         c = g.representative_point(); M(VCOL, c.x, c.y).poly([(x, ARC_H, z) for x, z in V], [(0, 0)] * len(V), (0, -1, 0), mul(cc, .75), dn, (1, 0, 0))
-        fc = [lin(h, .25) for h in ('#b7a694', '#a8a49c', '#9c6f5c', '#c4bba8')][int(hsh('af', b['id']) * 4)]; flat(GROUND, g, .03, fc)
+        fc = [lin(h, .15) for h in ('#b7a694', '#a8a49c', '#9c6f5c', '#c4bba8')][int(hsh('af', b['id']) * 4)]; flat(GROUND, g, .03, fc)

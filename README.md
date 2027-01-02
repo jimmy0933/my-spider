@@ -87,4 +87,4 @@ matc -p mobile -a opengl -a vulkan -o app/src/main/assets/materials/<名稱>.fil
 ## 發佈新版
 
 1. 先確認 repo 已設定 4 個簽章 secrets（缺少時 workflow 會停下並提醒）。
-2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.9.0`）；只會保留最新的 release。
+2. 在 GitHub Actions 執行 release workflow，輸入版號（例如 `v8.10.0`）；只會保留最新的 release。
