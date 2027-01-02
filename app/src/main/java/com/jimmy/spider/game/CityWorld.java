@@ -829,6 +829,18 @@ public final class CityWorld {
             CityMap.Solid b = map.hits[k];
             if (b.base > 2f && prevY + 1.6f <= b.base + 0.02f && py + 1.6f > b.base && b.contains(px, pz)) {
                 py = b.base - 1.61f; if (vy > 0f) vy = 0f;
+                if (swinging || zipping) {        // 絲隔著天花板拉不上去：鬆開，往騎樓外面衝出去
+                    swinging = false; zipping = false;
+                    CityMap.Solid w = null; float best = 9f;
+                    for (int j = 0; j < c; j++) {
+                        CityMap.Solid o = map.hits[j];
+                        if (o.base > 1f || o.h < py + 1f) continue;
+                        o.nearest(px, pz, nearOut);
+                        if (nearOut[4] < best) { best = nearOut[4]; w = o; }
+                    }
+                    (w != null ? w : b).nearest(px, pz, nearOut);
+                    vx = nearOut[2] * 11f; vz = nearOut[3] * 11f;
+                }
             }
         }
 
